@@ -1,0 +1,121 @@
+package xyz.electuary.example
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import xyz.electuary.WalletException
+
+class ExampleApp : Application() {
+    val repo by lazy { WalletRepo(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        val channel = NotificationChannel("payments", "Payments", NotificationManager.IMPORTANCE_DEFAULT)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        SyncWorker.schedule(this)
+    }
+}
+
+/** Looks for payments every few hours. The wallet stays locked, so it needs nobody's fingerprint. */
+class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val repo = (applicationContext as ExampleApp).repo
+        val before = repo.view.value ?: return Result.success()  // no wallet yet
+        val known = before.history.map { it.txid }.toSet()
+        val sync = repo.startSync()
+        try {
+            sync.await()
+        } catch (e: CancellationException) {
+            sync.cancel()  // Android wants the work to stop
+            throw e
+        } catch (e: WalletException) {
+            return Result.retry()
+        }
+        val received = repo.view.value?.history.orEmpty().filter { it.txid !in known && it.net > 0 }
+        if (received.isNotEmpty()) notify(received.sumOf { it.net })
+        return Result.success()
+    }
+
+    private fun notify(grains: Long) {
+        val open = Intent(applicationContext, MainActivity::class.java)
+        val notification = Notification.Builder(applicationContext, "payments")
+            .setSmallIcon(R.drawable.icon)
+            .setContentTitle("Payment received")
+            .setContentText("${xsl(grains.toULong())} XSL")
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(PendingIntent.getActivity(applicationContext, 0, open, PendingIntent.FLAG_IMMUTABLE))
+            .setAutoCancel(true)
+            .build()
+        applicationContext.getSystemService(NotificationManager::class.java).notify(1, notification)
+    }
+
+    companion object {
+        fun schedule(context: Context) {
+            val request = PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS)
+                .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
+                .build()
+            WorkManager.getInstance(context)
+                .enqueueUniquePeriodicWork("sync", ExistingPeriodicWorkPolicy.KEEP, request)
+        }
+    }
+}
+
+private val http by lazy { OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).build() }
+
+/** One connection to a server's live stream. The flow ends when the connection does. */
+private fun connection(server: String): Flow<ByteArray> = callbackFlow {
+    val url = server.trimEnd('/').replaceFirst("http", "ws") + "/v1/stream"
+    val request = Request.Builder().url(url).header("User-Agent", "electuary").build()
+    val socket = http.newWebSocket(request, object : WebSocketListener() {
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            trySend(bytes.toByteArray())
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            close()
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            close()
+        }
+    })
+    awaitClose { socket.cancel() }
+}.buffer(Channel.UNLIMITED)
+
+/** Follow a server's live stream until cancelled, reconnecting when it drops. */
+suspend fun followLive(repo: WalletRepo) {
+    while (true) {
+        try {
+            connection(repo.servers.random()).collect(repo::onStreamMessage)
+        } catch (e: WalletException) {
+            // A bad message. Try again with a new connection, maybe to another server.
+        }
+        delay(Random.nextLong(2_000, 10_000))
+    }
+}

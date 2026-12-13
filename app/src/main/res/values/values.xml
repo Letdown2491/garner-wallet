@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Electuary Example</string>
+    <style name="Theme" parent="android:Theme.Material.NoActionBar" />
+</resources>

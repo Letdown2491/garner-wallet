@@ -18,6 +18,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONException
 import xyz.electuary.Account
 import xyz.electuary.Balance
 import xyz.electuary.HistoryEntry
@@ -27,6 +29,7 @@ import xyz.electuary.Payment
 import xyz.electuary.Progress
 import xyz.electuary.ProgressListener
 import xyz.electuary.SendAmount
+import xyz.electuary.ServerException
 import xyz.electuary.Sent
 import xyz.electuary.StreamAction
 import xyz.electuary.SyncReport
@@ -34,16 +37,33 @@ import xyz.electuary.Wallet
 import xyz.electuary.WalletException
 import xyz.electuary.feeRates
 
+/** What a sync is doing, and how much of it is done, from 0 to 1, if that's known. */
+data class Syncing(val doing: String, val done: Float? = null)
+
+/** What's known about one of the wallet's servers. */
+sealed interface ServerState {
+    data object Checking : ServerState
+    data class Answers(val tipHeight: ULong, val agrees: Boolean?) : ServerState
+    data class Broken(val problem: String) : ServerState
+}
+
+/** A server from the public list on electuary.xyz. */
+data class Listed(val url: String, val operator: String)
+
+enum class Fee { LOW, NORMAL, PRIORITY }
+
 /** What the screens show of the wallet. */
 data class WalletView(
     val balance: Balance,
     val history: List<HistoryEntry>,
     val address: String?,
     val tipHeight: ULong?,
-    /** Payments this wallet sent that haven't confirmed. */
-    val pending: List<String>,
+    /** Payments that may not have reached a server, so it's worth offering to send them again. */
+    val unsure: Set<String>,
     /** What the sync is doing, or null when there isn't one. */
-    val syncing: String? = null,
+    val syncing: Syncing? = null,
+    /** How many servers agreed at the last sync, or null before the first one since the app started. */
+    val agreed: Int? = null,
     val problem: String? = null,
     val warnings: List<String> = emptyList(),
     /** Whether the wallet needs its phrase to look for more addresses. */
@@ -63,6 +83,14 @@ class WalletRepo(context: Context) {
     @Volatile
     private var wallet: Wallet? = null
 
+    private var unsure: Set<String>
+        get() = settings.getStringSet("unsure", emptySet())!!
+        set(txids) = settings.edit().putStringSet("unsure", txids).apply()
+
+    var notifies: Boolean
+        get() = settings.getBoolean("notify", true)
+        set(on) = settings.edit().putBoolean("notify", on).apply()
+
     /** Null while there's no wallet. */
     val view: StateFlow<WalletView?> get() = shown
     private val shown = MutableStateFlow<WalletView?>(null)
@@ -78,8 +106,7 @@ class WalletRepo(context: Context) {
     var servers: List<String>
         get() = settings.getString("servers", DEFAULT_SERVER)!!.lines()
         set(urls) {
-            urls.forEach(::connect)  // throws if one can't be used
-            require(urls.isNotEmpty()) { "Enter at least one server" }
+            require(urls.isNotEmpty()) { "The wallet needs at least one server. Add another before you remove this one." }
             settings.edit().putString("servers", urls.joinToString("\n")).apply()
         }
 
@@ -88,6 +115,30 @@ class WalletRepo(context: Context) {
         if (file.baseFile.exists()) {
             wallet = Wallet.openLocked(file.readFully())
             refresh()
+        }
+    }
+
+    /** Check that a server works, and agrees with what the wallet holds. */
+    suspend fun check(url: String): ServerState = withContext(Dispatchers.Default) {
+        try {
+            val found = wallet!!.checkServer(connect(url))
+            ServerState.Answers(found.tipHeight, found.agrees)
+        } catch (e: WalletException) {
+            ServerState.Broken(e.message ?: "It didn't answer")
+        } catch (e: IllegalArgumentException) {
+            ServerState.Broken("That isn't a server address. They look like https://node1.electuary.xyz.")
+        }
+    }
+
+    /** The public list of servers. Empty if it can't be fetched. */
+    suspend fun listed(): List<Listed> = withContext(Dispatchers.IO) {
+        try {
+            val list = JSONArray(String(HttpServer("https://electuary.xyz").get("/servers.json")))
+            (0 until list.length()).map(list::getJSONObject).map { Listed(it.getString("url"), it.getString("operator")) }
+        } catch (e: ServerException) {
+            emptyList()
+        } catch (e: JSONException) {
+            emptyList()
         }
     }
 
@@ -129,7 +180,7 @@ class WalletRepo(context: Context) {
     }
 
     private suspend fun runSync(wallet: Wallet): SyncReport {
-        shown.update { it?.copy(syncing = "Connecting", problem = null) }
+        shown.update { it?.copy(syncing = Syncing("Connecting"), problem = null) }
         val listener = object : ProgressListener {
             private var saved = System.nanoTime()
 
@@ -144,7 +195,7 @@ class WalletRepo(context: Context) {
         }
         try {
             val report = wallet.sync(servers.map(::connect), listener)
-            shown.update { it?.copy(warnings = report.warnings, needsUnlock = report.needsUnlock) }
+            shown.update { it?.copy(warnings = report.warnings, agreed = report.agreed.size, needsUnlock = report.needsUnlock) }
             return report
         } catch (e: WalletException) {
             shown.update { it?.copy(problem = e.message) }
@@ -183,6 +234,12 @@ class WalletRepo(context: Context) {
         }
     }
 
+    /** Check the whole chain again. Pending payments and addresses stay. */
+    suspend fun rescan() {
+        change { it.rescan() }
+        startSync()
+    }
+
     /** Sync with the keys, to look for more addresses. Call [askOwner] first. */
     suspend fun syncUnlocked() {
         sync?.cancelAndJoin()
@@ -190,15 +247,29 @@ class WalletRepo(context: Context) {
     }
 
     /** Build and sign a payment, without sending it. Call [askOwner] first. */
-    suspend fun prepare(address: String, amount: SendAmount): Payment = change {
-        val rate = feeRates(connect(servers.first())).normal
+    suspend fun prepare(address: String, amount: SendAmount, fee: Fee): Payment = change {
+        val rates = feeRates(connect(servers.first()))
+        val rate = when (fee) {
+            Fee.LOW -> rates.minimum
+            Fee.NORMAL -> rates.normal
+            Fee.PRIORITY -> rates.priority
+        }
         unlocked { it.preparePayment(address, amount, rate) }
     }
 
     /** Send a payment. If this throws [WalletException.Unsure], it may have been sent. */
-    suspend fun send(payment: Payment): Sent = change { it.submit(servers.map(::connect), payment) }
+    suspend fun send(payment: Payment): Sent = change {
+        try {
+            it.submit(servers.map(::connect), payment)
+        } catch (e: WalletException.Unsure) {
+            unsure += payment.details().txid
+            throw e
+        }
+    }
 
-    suspend fun sendAgain(txid: String): Sent = change { it.resubmit(servers.map(::connect), txid) }
+    suspend fun sendAgain(txid: String): Sent = change {
+        it.resubmit(servers.map(::connect), txid).also { unsure -= txid }
+    }
 
     /** Take in a message from the live stream. */
     suspend fun onStreamMessage(message: ByteArray) {
@@ -246,11 +317,12 @@ class WalletRepo(context: Context) {
             history = wallet.history(account).reversed(),
             address = runCatching { wallet.receiveAddress(account) }.getOrNull(),
             tipHeight = wallet.tipHeight(),
-            pending = wallet.pending(),
+            unsure = unsure intersect wallet.pending().toSet(),
         )
         shown.update {
             fresh.copy(
                 syncing = it?.syncing,
+                agreed = it?.agreed,
                 problem = it?.problem,
                 warnings = it?.warnings.orEmpty(),
                 needsUnlock = it?.needsUnlock ?: false,
@@ -258,13 +330,15 @@ class WalletRepo(context: Context) {
         }
     }
 
-    private fun describe(p: Progress): String = when (p) {
-        is Progress.Servers -> "Comparing servers"
-        is Progress.Headers -> "Headers ${p.done} of ${p.total}"
-        is Progress.Keys -> "Deriving addresses"
-        is Progress.Blocks -> "Blocks ${p.done} of ${p.total}"
-        is Progress.Mempool -> "Unconfirmed payments"
+    private fun describe(p: Progress): Syncing = when (p) {
+        is Progress.Servers -> Syncing("Connecting")
+        is Progress.Headers -> Syncing("Checking blocks", share(p.done.toLong(), p.total.toLong()))
+        is Progress.Keys -> Syncing("Making addresses")
+        is Progress.Blocks -> Syncing("Fetching payments", share(p.done.toLong(), p.total.toLong()))
+        is Progress.Mempool -> Syncing("Looking for new payments")
     }
+
+    private fun share(done: Long, total: Long) = if (total > 0) done.toFloat() / total else null
 
     companion object {
         const val DEFAULT_SERVER = "https://node1.electuary.xyz"

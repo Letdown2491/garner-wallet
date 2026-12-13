@@ -1,40 +1,38 @@
 package xyz.electuary.example
 
 import android.content.ClipData
-import android.os.Build
+import android.content.Intent
+import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,16 +48,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import java.math.BigDecimal
+import java.text.NumberFormat
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 import xyz.electuary.HistoryEntry
 import xyz.electuary.Network
@@ -67,74 +78,59 @@ import xyz.electuary.SendAmount
 import xyz.electuary.newWalletBirthday
 
 /** Grains as XSL, such as "1.5". */
-fun xsl(grains: ULong): String =
-    BigDecimal(grains.toString()).movePointLeft(8).stripTrailingZeros().toPlainString()
+fun xsl(grains: ULong): String {
+    val plain = BigDecimal(grains.toString()).movePointLeft(8).stripTrailingZeros().toPlainString()
+    return if (plain == "0E-8") "0" else plain
+}
 
 /** XSL as grains, or null if it isn't an amount. */
 fun grains(xsl: String): ULong? =
-    runCatching { BigDecimal(xsl.trim()).movePointRight(8).longValueExact() }.getOrNull()?.takeIf { it > 0 }?.toULong()
+    runCatching { BigDecimal(xsl.trim().replace(',', '.')).movePointRight(8).longValueExact() }
+        .getOrNull()?.takeIf { it > 0 }?.toULong()
 
-@Composable
-fun ExampleTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val colors = when {
-        Build.VERSION.SDK_INT < 31 -> if (dark) darkColorScheme() else lightColorScheme()
-        dark -> dynamicDarkColorScheme(context)
-        else -> dynamicLightColorScheme(context)
-    }
-    MaterialTheme(colors, content = content)
-}
+private fun count(n: ULong): String = NumberFormat.getIntegerInstance().format(n.toLong())
+
+private fun host(url: String) = url.substringAfter("://")
 
 @Composable
 fun App(model: AppModel, activity: FragmentActivity) {
     val wallet by model.repo.view.collectAsStateWithLifecycle()
-    BackHandler(model.screen != Screen.HOME) {
-        model.show(if (model.screen == Screen.REVIEW) Screen.SEND else Screen.HOME)
-    }
-    Surface(Modifier.fillMaxSize()) {
-        val view = wallet
-        when (model.screen) {
-            Screen.NEW_PHRASE -> NewPhrase(model, activity)
-            Screen.RESTORE -> Restore(model, activity)
-            else -> when {
-                view == null -> Welcome(model)
-                model.screen == Screen.RECEIVE -> Receive(view)
-                model.screen == Screen.SEND -> Send(model, view, activity)
-                model.screen == Screen.REVIEW -> Review(model)
-                model.screen == Screen.SETTINGS -> Settings(model)
-                else -> Home(model, view, activity)
-            }
+    val parent = model.screen.parent
+    val back = { if (parent != null) model.show(parent) }
+    BackHandler(parent != null, back)
+    val view = wallet
+    when {
+        model.screen == Screen.NEW_PHRASE -> NewPhrase(model, activity, back)
+        model.screen == Screen.RESTORE -> Restore(model, activity, back)
+        view == null -> Welcome(model)
+        else -> when (model.screen) {
+            Screen.RECEIVE -> Receive(view, back)
+            Screen.SEND -> Send(model, view, activity, back)
+            Screen.SCAN_ADDRESS -> Scanner(back, model::scannedAddress)
+            Screen.REVIEW -> Review(model, view, back)
+            Screen.SETTINGS -> Settings(model, activity, back)
+            Screen.PHRASE -> ShowPhrase(model, back)
+            Screen.SERVERS -> Servers(model, back)
+            Screen.ADD_SERVER -> AddServer(model, back)
+            Screen.SCAN_SERVER -> Scanner(back, model::scannedServer)
+            else -> Home(model, view, activity)
         }
     }
 }
 
 @Composable
-private fun Page(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineMedium)
-        content()
-    }
-}
-
-@Composable
-private fun Message(text: String?) {
-    if (text != null) Text(text, color = MaterialTheme.colorScheme.primary)
-}
-
-@Composable
-private fun Wide(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick, Modifier.fillMaxWidth(), enabled) { Text(text) }
-}
-
-@Composable
-private fun Welcome(model: AppModel) = Page("Electuary Example") {
-    Text("A small Scruple wallet that shows how to use the Electuary library. Nobody has audited it, so don't keep real savings in it.")
-    Wide("Make a new wallet") { model.show(Screen.NEW_PHRASE) }
-    OutlinedButton({ model.show(Screen.RESTORE) }, Modifier.fillMaxWidth()) { Text("Restore from a recovery phrase") }
+private fun Welcome(model: AppModel) = Page(null, actions = {
+    Action("Make a new wallet") { model.show(Screen.NEW_PHRASE) }
+    Action("Restore a wallet", look = Look.LINE) { model.show(Screen.RESTORE) }
+}) {
+    Spacer(Modifier.height(48.dp))
+    Image(painterResource(R.drawable.mark), null, Modifier.size(72.dp))
+    Text(
+        "A Scruple wallet that keeps its secrets",
+        Modifier.semantics { heading() },
+        style = Type.amount.copy(fontSize = 38.sp, lineHeight = 39.sp),
+    )
+    Text("Your phone works out which payments are yours. Servers never learn your addresses.", color = Palette.soft)
 }
 
 /** In test builds, a switch to the devnet on a connected computer. */
@@ -148,200 +144,463 @@ private fun rememberNetwork(): Pair<Network, @Composable () -> Unit> {
 }
 
 @Composable
-private fun CheckRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, onChange, Modifier.semantics { contentDescription = text })
-        Text(text)
-    }
-}
-
-@Composable
-private fun NewPhrase(model: AppModel, activity: FragmentActivity) = Page("Your recovery phrase") {
-    val (network, networkToggle) = rememberNetwork()
-    var written by rememberSaveable { mutableStateOf(false) }
-    Text("Write these 24 words down, in order, and keep them offline. Anyone who has them can spend your coins, and nothing else can bring the wallet back.")
-    val words = model.phrase?.let { String(it).split(" ") }.orEmpty()
+private fun Words(phrase: ByteArray) {
+    val words = remember(phrase) { String(phrase).split(" ") }
     Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
         for (half in words.withIndex().chunked(12)) {
-            Column { for ((i, word) in half) Text("${i + 1}. $word", fontFamily = FontFamily.Monospace) }
+            Column { for ((i, word) in half) Text("${i + 1}".padStart(2) + " $word", style = Type.data) }
         }
     }
-    val birthday = newWalletBirthday(network)
-    if (birthday > 0uL) Text("Birthday: block $birthday. Write it down too. It makes restoring faster.")
-    networkToggle()
-    CheckRow("I've written them down", written) { written = it }
-    Message(model.message)
-    Wide("Make the wallet", written && !model.busy) { model.create(activity, network) }
 }
 
 @Composable
-private fun Restore(model: AppModel, activity: FragmentActivity) = Page("Restore a wallet") {
+private fun NewPhrase(model: AppModel, activity: FragmentActivity, back: () -> Unit) {
+    val (network, networkToggle) = rememberNetwork()
+    var written by rememberSaveable { mutableStateOf(false) }
+    Page("Your recovery phrase", back, {
+        Message(model.message)
+        Action("Make the wallet", enabled = written && !model.busy) { model.create(activity, network) }
+    }) {
+        Text("Write these 24 words down in order, and keep them offline. Anyone who has them can spend your coins, and nothing else can bring the wallet back.", color = Palette.soft)
+        model.phrase?.let { Words(it) }
+        val birthday = newWalletBirthday(network)
+        if (birthday > 0uL) Text("Write down block ${count(birthday)} too. Restoring is faster when you know it.", color = Palette.soft)
+        networkToggle()
+        CheckRow("I’ve written them down", written) { written = it }
+    }
+}
+
+@Composable
+private fun Restore(model: AppModel, activity: FragmentActivity, back: () -> Unit) {
     val (network, networkToggle) = rememberNetwork()
     // Not saveable: Android would write it to disk.
     var phrase by remember { mutableStateOf("") }
     var birthday by rememberSaveable { mutableStateOf("") }
-    OutlinedTextField(
-        phrase,
-        { phrase = it },
-        Modifier.fillMaxWidth(),
-        label = { Text("Recovery phrase") },
-        minLines = 4,
-        // Keyboards don't learn from password fields.
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
-    )
-    OutlinedTextField(
-        birthday,
-        { birthday = it },
-        Modifier.fillMaxWidth(),
-        label = { Text("Birthday, if you know it") },
-        supportingText = { Text("A block height from before the first payment. Without it, the first sync checks every block.") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-    )
-    networkToggle()
-    Message(model.message)
     val valid = birthday.isBlank() || birthday.trim().toULongOrNull() != null
-    Wide("Restore", phrase.isNotBlank() && valid && !model.busy) {
-        model.restore(activity, phrase, birthday.trim().toULongOrNull(), network)
+    Page("Restore a wallet", back, {
+        Message(model.message)
+        Action("Restore", enabled = phrase.isNotBlank() && valid && !model.busy) {
+            model.restore(activity, phrase, birthday.trim().toULongOrNull(), network)
+        }
+    }) {
+        // Keyboards don't learn from password fields.
+        val secret = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password)
+        Field("Recovery phrase", phrase, { phrase = it }, "24 words", lines = 5, keyboard = secret)
+        Field("First block to check", birthday, { birthday = it }, "Leave empty if unsure", keyboard = KeyboardOptions(keyboardType = KeyboardType.Number))
+        Text("If you wrote a block number down with the words, it makes restoring faster.", color = Palette.soft)
+        networkToggle()
     }
 }
 
 @Composable
 private fun Home(model: AppModel, view: WalletView, activity: FragmentActivity) {
     LazyColumn(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().safeDrawingPadding(),
+        contentPadding = PaddingValues(24.dp, 8.dp, 24.dp, 24.dp),
     ) {
         item {
-            Spacer(Modifier.height(24.dp))
-            Text("${xsl(view.balance.spendable)} XSL", style = MaterialTheme.typography.displaySmall)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.mark), null, Modifier.size(26.dp))
+                Text(stringResource(R.string.app_name), Modifier.weight(1f).padding(start = 10.dp), style = Type.title.copy(fontSize = 19.sp))
+                IconButton({ model.show(Screen.SETTINGS) }, Modifier.offset(x = 12.dp)) {
+                    Icon(painterResource(R.drawable.settings), "Settings", tint = Color.Unspecified)
+                }
+            }
+            Spacer(Modifier.height(32.dp))
+            BigAmount(view.balance.spendable)
             val b = view.balance
-            if (b.incoming > 0uL) Text("${xsl(b.incoming)} on its way in")
-            if (b.outgoing > 0uL) Text("${xsl(b.outgoing)} in payments that haven't confirmed")
-            if (b.immature > 0uL) Text("${xsl(b.immature)} mined and not ready to spend")
-            val status = view.syncing ?: view.tipHeight?.let { "Up to date at block $it" } ?: "Not synced yet"
-            Text(if (view.problem != null && view.syncing == null) "Couldn't sync" else status, color = MaterialTheme.colorScheme.secondary)
-        }
-        item {
+            if (b.incoming > 0uL) {
+                // Change from the wallet's own payments comes back this way too.
+                val why = if (b.outgoing > 0uL) "once your payment is in a block" else "on its way in"
+                Text("+${xsl(b.incoming)} $why", style = Type.small, color = Palette.gold)
+            }
+            if (b.immature > 0uL) Text("${xsl(b.immature)} mined, not ready to spend", style = Type.small, color = Palette.soft)
+            Spacer(Modifier.height(24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button({ model.show(Screen.RECEIVE) }, Modifier.weight(1f)) { Text("Receive") }
-                Button({ model.show(Screen.SEND) }, Modifier.weight(1f)) { Text("Send") }
+                Action("Receive", Modifier.weight(1f), Look.LINE) { model.show(Screen.RECEIVE) }
+                Action("Send", Modifier.weight(1f)) { model.show(Screen.SEND) }
             }
-            Row {
-                TextButton({ model.repo.startSync() }, enabled = view.syncing == null) { Text("Sync now") }
-                TextButton({ model.show(Screen.SETTINGS) }) { Text("Settings") }
+            Spacer(Modifier.height(24.dp))
+            Chain(view) { model.show(Screen.SERVERS) }
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Message(model.message, Palette.gold)
+                if (view.problem != null && view.syncing == null) {
+                    Message(view.problem)
+                    Action("Try again", look = Look.QUIET) { model.repo.startSync() }
+                }
+                if (view.needsUnlock) {
+                    Text("The wallet has been paid, and needs more addresses. Unlock it to look for payments to them.")
+                    Action("Unlock and sync", look = Look.QUIET, enabled = !model.busy) { model.unlockAndSync(activity) }
+                }
+                for (warning in view.warnings) Message(warning)
             }
+            Spacer(Modifier.height(24.dp))
+            Text("Payments", Modifier.padding(bottom = 10.dp).semantics { heading() }, style = Type.heading)
         }
-        model.message?.let { item { Message(it) } }
-        view.problem?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-        if (view.needsUnlock) item {
-            Text("The wallet has been paid, and needs more addresses. Unlock it to look for payments to them.")
-            TextButton({ model.unlockAndSync(activity) }, enabled = !model.busy) { Text("Unlock and sync") }
+        if (view.history.isEmpty()) item {
+            HorizontalDivider(color = Palette.rule)
+            Text("None yet. Tap Receive to get your address.", Modifier.padding(vertical = 14.dp), color = Palette.soft)
         }
-        items(view.warnings) { Text(it, style = MaterialTheme.typography.bodySmall) }
-        if (view.history.isEmpty()) item { Text("No payments yet.") }
         items(view.history, key = { it.txid }) { entry ->
+            HorizontalDivider(color = Palette.rule)
             Entry(entry)
-            if (entry.txid in view.pending) {
-                TextButton({ model.sendAgain(entry.txid) }, enabled = !model.busy) { Text("Send again") }
+            if (entry.txid in view.unsure) {
+                Action("Send again", Modifier.padding(bottom = 12.dp), Look.QUIET, !model.busy) { model.sendAgain(entry.txid) }
             }
-            HorizontalDivider()
         }
     }
 }
 
 @Composable
-private fun Entry(entry: HistoryEntry) = Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-    Column(Modifier.weight(1f)) {
-        Text(if (entry.coinbase) "Mined" else if (entry.net < 0) "Sent" else "Received")
-        Text(entry.height?.let { "Block $it" } ?: "Pending", style = MaterialTheme.typography.bodySmall)
-    }
-    val sign = if (entry.net < 0) "-" else "+"
-    Text(sign + xsl(kotlin.math.abs(entry.net).toULong()), fontFamily = FontFamily.Monospace)
+private fun BigAmount(grains: ULong) {
+    val text = xsl(grains)
+    Text(
+        buildAnnotatedString {
+            append(text)
+            withStyle(SpanStyle(Palette.muted, 20.sp, letterSpacing = (-0.02).em)) { append(" XSL") }
+        },
+        // Long amounts get smaller, so they stay on one line.
+        style = Type.amount.copy(fontSize = if (text.length > 12) 28.sp else if (text.length > 9) 34.sp else 44.sp),
+        maxLines = 1,
+    )
 }
 
+/** The last 24 blocks, gold where one paid this wallet. During a sync it fills up instead. */
 @Composable
-private fun Receive(view: WalletView) = Page("Receive") {
+private fun Chain(view: WalletView, onClick: () -> Unit) {
+    val tip = view.tipHeight
+    val syncing = view.syncing
+    val status = when {
+        syncing != null -> syncing.doing
+        tip == null -> "Not synced yet"
+        else -> "Block ${count(tip)}"
+    }
+    Column(Modifier.clickable(onClickLabel = "Show servers", onClick = onClick).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val paid = view.history.filter { it.net > 0 }.mapNotNull { it.height }.toSet()
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            for (i in 0 until BLOCKS) {
+                val color = when {
+                    syncing?.done != null -> if (i < syncing.done * BLOCKS) Palette.good else Palette.block
+                    tip != null && tip.toLong() - (BLOCKS - 1 - i) in paid.map { it.toLong() } -> Palette.gold
+                    else -> Palette.block
+                }
+                Box(Modifier.weight(1f).height(22.dp).background(color))
+            }
+        }
+        Row {
+            Text(status, Modifier.weight(1f), style = Type.small, color = Palette.soft)
+            when {
+                view.problem != null && syncing == null -> Text("Couldn’t sync", style = Type.small, color = Palette.warning)
+                view.agreed == null -> {}
+                view.agreed >= 2 -> Text("${view.agreed} servers agree", style = Type.small, color = Palette.good)
+                else -> Text("Only 1 server", style = Type.small, color = Palette.gold)
+            }
+        }
+    }
+}
+
+private const val BLOCKS = 24
+
+@Composable
+private fun Entry(entry: HistoryEntry) =
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        val waiting = entry.height == null
+        Column(Modifier.weight(1f)) {
+            Text(if (entry.coinbase) "Mined" else if (entry.net < 0) "Sent" else "Received")
+            val context = LocalContext.current
+            val time = entry.time
+            val detail = when {
+                waiting -> "Waiting for a block"
+                time != null -> DateUtils.getRelativeDateTimeString(context, time.toLong() * 1000, DateUtils.DAY_IN_MILLIS, DateUtils.WEEK_IN_MILLIS, 0).toString()
+                else -> "Block ${count(entry.height!!)}"
+            }
+            Text(detail, style = Type.small, color = if (waiting) Palette.gold else Palette.muted)
+        }
+        val sign = if (entry.net < 0) "-" else "+"
+        Text(sign + xsl(abs(entry.net).toULong()), style = Type.data, color = if (waiting) Palette.gold else Palette.ink)
+    }
+
+@Composable
+private fun Receive(view: WalletView, back: () -> Unit) {
     val address = view.address
-    if (address == null) {
-        Text("The wallet needs to sync once before it can give out another address.")
-        return@Page
-    }
     val clipboard = LocalClipboard.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    QrCode(address)
-    Text(address, fontFamily = FontFamily.Monospace)
-    Wide("Copy address") {
-        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Scruple address", address))) }
+    var copied by remember(address) { mutableStateOf(false) }
+    Page("Receive", back, {
+        if (address != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Action("Share", Modifier.weight(1f), Look.LINE) {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, address)
+                context.startActivity(Intent.createChooser(send, null))
+            }
+            Action(if (copied) "Copied" else "Copy", Modifier.weight(1f)) {
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Scruple address", address)))
+                    copied = true
+                }
+            }
+        }
+    }) {
+        if (address == null) {
+            Text("The wallet needs to sync once before it can give out another address.")
+        } else {
+            QrCode(address)
+            SelectionContainer { Text(address, style = Type.data) }
+            Text("You get a new address after each payment, which makes your payments harder to link.", color = Palette.soft)
+        }
     }
-    Text("It changes once it's been paid, which keeps your payments harder to link.")
 }
 
 @Composable
 private fun QrCode(text: String) {
-    val code = remember(text) { QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0) }
+    val code = remember(text) {
+        QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 2))
+    }
     Canvas(
-        Modifier.fillMaxWidth().aspectRatio(1f).background(Color.White)
+        Modifier.fillMaxWidth().aspectRatio(1f).background(Color(0xFFF3EFE4))
             .semantics { contentDescription = "The address as a QR code" },
     ) {
         val cell = size.width / code.width
         for (y in 0 until code.height) for (x in 0 until code.width) {
             // A little over, so no lines show between the squares.
-            if (code[x, y]) drawRect(Color.Black, Offset(x * cell, y * cell), Size(cell + 0.5f, cell + 0.5f))
+            if (code[x, y]) drawRect(Color(0xFF17140D), Offset(x * cell, y * cell), Size(cell + 0.5f, cell + 0.5f))
         }
     }
 }
 
 @Composable
-private fun Send(model: AppModel, view: WalletView, activity: FragmentActivity) = Page("Send") {
-    var address by rememberSaveable { mutableStateOf("") }
-    var amount by rememberSaveable { mutableStateOf("") }
-    var all by rememberSaveable { mutableStateOf(false) }
-    Text("${xsl(view.balance.spendable)} XSL to spend")
-    OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), label = { Text("Address") })
-    OutlinedTextField(
-        amount,
-        { amount = it },
-        Modifier.fillMaxWidth(),
-        enabled = !all,
-        label = { Text("Amount in XSL") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-    )
-    CheckRow("Send everything", all) { all = it }
-    Message(model.message)
-    val sending = if (all) SendAmount.All else grains(amount)?.let { SendAmount.Exact(it) }
-    Wide("Review", address.isNotBlank() && sending != null && !model.busy) {
-        model.review(activity, address, sending!!)
+private fun PasteOrScan(onPaste: (String) -> Unit, onScan: () -> Unit) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Action("Paste", Modifier, Look.QUIET) {
+            scope.launch {
+                val clip = clipboard.getClipEntry()?.clipData ?: return@launch
+                if (clip.itemCount > 0) clip.getItemAt(0).text?.let { onPaste(it.toString().trim()) }
+            }
+        }
+        Action("Scan a code", Modifier, Look.QUIET, onClick = onScan)
+    }
+}
+
+@Composable
+private fun Send(model: AppModel, view: WalletView, activity: FragmentActivity, back: () -> Unit) {
+    val sending = if (model.all) SendAmount.All else grains(model.amount)?.let { SendAmount.Exact(it) }
+    Page("Send", back, {
+        Message(model.message)
+        Action(if (model.busy) "Preparing" else "Review", enabled = model.to.isNotBlank() && sending != null && !model.busy) {
+            model.review(activity, sending!!)
+        }
+    }) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Field("To", model.to, { to -> model.to = to.filterNot(Char::isWhitespace) }, "Scruple address", lines = 2, keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii))
+            PasteOrScan({ model.to = it }) { model.show(Screen.SCAN_ADDRESS) }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val shown = if (model.all) "Everything" else model.amount
+            Field("Amount in XSL", shown, { model.amount = it }, "0", enabled = !model.all, keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${xsl(view.balance.spendable)} to spend", Modifier.weight(1f), style = Type.small, color = Palette.muted)
+                Action(if (model.all) "Type an amount" else "Send all", Modifier, Look.QUIET) { model.all = !model.all }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Fee", style = Type.small, color = Palette.soft)
+            Row(Modifier.border(1.dp, Palette.muted)) {
+                FeeChoice(model, Fee.LOW, "Low", "can wait")
+                FeeChoice(model, Fee.NORMAL, "Normal", "usual choice")
+                FeeChoice(model, Fee.PRIORITY, "Priority", "when busy")
+            }
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.FeeChoice(model: AppModel, fee: Fee, name: String, detail: String) {
+    val on = model.fee == fee
+    Column(
+        Modifier.weight(1f).background(if (on) Palette.ink else Color.Transparent)
+            .selectable(on, role = Role.RadioButton) { model.fee = fee }
+            .heightIn(min = 60.dp).padding(4.dp, 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val color = if (on) Palette.paper else Palette.ink
+        Text(name, style = Type.small.copy(fontSize = 14.sp, fontWeight = FontWeight(if (on) 800 else 500)), color = color)
+        Text(detail, style = Type.small.copy(fontSize = 12.sp), color = color, textAlign = TextAlign.Center)
     }
 }
 
 /** Shows what the signed payment really does, not what was typed. */
 @Composable
-private fun Review(model: AppModel) = Page("Check the payment") {
-    val details = remember(model.payment) { model.payment?.details() } ?: return@Page
-    Text("${xsl(details.amount)} XSL", style = MaterialTheme.typography.displaySmall)
-    Text("to")
-    Text(details.address, fontFamily = FontFamily.Monospace)
-    Text("plus a fee of ${xsl(details.fee)} XSL")
-    Message(model.message)
-    Wide(if (model.busy) "Sending" else "Send it", !model.busy) { model.send() }
-    OutlinedButton({ model.show(Screen.HOME) }, Modifier.fillMaxWidth(), !model.busy) { Text("Cancel") }
+private fun Review(model: AppModel, view: WalletView, back: () -> Unit) {
+    val details = remember(model.payment) { model.payment?.details() } ?: return
+    Page("Check the payment", back, {
+        Message(model.message)
+        Action(if (model.busy) "Sending" else "Send it", enabled = !model.busy) { model.send() }
+        Action("Cancel", look = Look.QUIET, enabled = !model.busy) { model.show(Screen.HOME) }
+    }) {
+        BigAmount(details.amount)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("To", style = Type.small, color = Palette.soft)
+            Text(details.address, style = Type.data)
+        }
+        Column {
+            val total = details.amount + details.fee
+            Line("Fee", xsl(details.fee))
+            Line("Total", xsl(total), strong = true)
+            if (view.balance.spendable >= total) Line("Left over", xsl(view.balance.spendable - total))
+        }
+        Text("Signed, but not sent yet. Once it’s in a block, nobody can undo it.", color = Palette.soft)
+    }
 }
 
 @Composable
-private fun Settings(model: AppModel) = Page("Settings") {
-    var servers by rememberSaveable { mutableStateOf(model.repo.servers.joinToString("\n")) }
-    var sure by rememberSaveable { mutableStateOf(false) }
-    OutlinedTextField(
-        servers,
-        { servers = it },
-        Modifier.fillMaxWidth(),
-        label = { Text("Servers, one per line") },
-        supportingText = { Text("Use two or more, run by different people. The wallet compares them to catch one that lies.") },
-    )
-    Wide("Save servers", !model.busy) { model.saveServers(servers) }
+private fun Line(name: String, value: String, strong: Boolean = false) {
+    HorizontalDivider(color = Palette.rule)
+    Row(Modifier.padding(vertical = 11.dp)) {
+        Text(name, Modifier.weight(1f), style = Type.data.copy(fontSize = 15.sp), color = Palette.soft)
+        Text(value, style = if (strong) Type.strong else Type.data.copy(fontSize = 15.sp))
+    }
+}
+
+@Composable
+private fun Setting(name: String, detail: String, color: Color = Palette.ink, onClick: () -> Unit) {
+    HorizontalDivider(color = Palette.rule)
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 74.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(name, color = color)
+            Text(detail, style = Type.small, color = Palette.muted)
+        }
+        Icon(painterResource(R.drawable.forward), null, Modifier.size(18.dp), tint = color)
+    }
+}
+
+@Composable
+private fun Settings(model: AppModel, activity: FragmentActivity, back: () -> Unit) {
+    // Which of the two big actions has been tapped once, and is waiting to be confirmed.
+    var sure by rememberSaveable { mutableStateOf<String?>(null) }
+    Page("Settings", back, {
+        Message(model.message)
+        Text("Version ${BuildConfig.VERSION_NAME}, ${model.repo.network.name.lowercase()}", style = Type.small, color = Palette.muted)
+    }) {
+        Column {
+            val servers = model.repo.servers.size
+            Setting("Servers", if (servers == 1) "1 in use. Two or more is safer" else "$servers in use") { model.show(Screen.SERVERS) }
+            Setting("Recovery phrase", "Show the 24 words again") { model.showPhrase(activity) }
+            val on = if (model.notifies) "On. Looks every 6 hours" else "Off. Looks only while open"
+            Setting("Payment notifications", on) { model.notify(!model.notifies) }
+            Setting("Check all blocks again", "If a payment seems to be missing") { sure = "rescan" }
+            if (sure == "rescan") Confirm("Your balance will be wrong until it finishes.", "Check all blocks", !model.busy, { sure = null }) { model.rescan() }
+            Setting("Remove this wallet", "From this phone only", Palette.warning) { sure = "remove" }
+            if (sure == "remove") Confirm("Only your 24 words can bring it back. Make sure you have them.", "Remove the wallet", !model.busy, { sure = null }) { model.remove() }
+        }
+    }
+}
+
+@Composable
+private fun Confirm(text: String, action: String, enabled: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) =
+    Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(text, color = Palette.soft)
+        Action(action, enabled = enabled, onClick = onConfirm)
+        Action("Cancel", look = Look.QUIET, onClick = onCancel)
+    }
+
+@Composable
+private fun ShowPhrase(model: AppModel, back: () -> Unit) = Page("Your recovery phrase", back) {
+    Text("Anyone who has these words can spend your coins. Don’t photograph them or type them into a website.", color = Palette.soft)
+    model.phrase?.let { Words(it) }
+}
+
+@Composable
+private fun Servers(model: AppModel, back: () -> Unit) = Page("Servers", back, {
     Message(model.message)
-    HorizontalDivider()
-    Text("Removing the wallet deletes it from this phone. Only its recovery phrase can bring it back.")
-    CheckRow("I have the recovery phrase", sure) { sure = it }
-    OutlinedButton({ model.remove() }, Modifier.fillMaxWidth(), sure && !model.busy) { Text("Remove the wallet") }
+    Action("Add a server") { model.show(Screen.ADD_SERVER) }
+}) {
+    Text("Your wallet compares these servers to catch one that lies. Use at least two, run by different people.", color = Palette.soft)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        for ((url, state) in model.servers) Row(
+            Modifier.fillMaxWidth().background(Palette.raised).border(1.dp, Palette.rule).padding(16.dp, 14.dp, 4.dp, 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(host(url), style = Type.strong)
+                val (text, color) = when (state) {
+                    is ServerState.Checking -> "Checking" to Palette.muted
+                    is ServerState.Broken -> state.problem to Palette.warning
+                    is ServerState.Answers -> when (state.agrees) {
+                        true -> "Agrees at block ${count(state.tipHeight)}" to Palette.good
+                        false -> "Disagrees with this wallet" to Palette.warning
+                        null -> "Answers at block ${count(state.tipHeight)}" to Palette.soft
+                    }
+                }
+                Text(text, style = Type.small, color = color)
+            }
+            IconButton({ model.removeServer(url) }, enabled = !model.busy) {
+                Icon(painterResource(R.drawable.close), "Remove ${host(url)}", tint = Palette.soft)
+            }
+        }
+    }
+    Text("No server sees your addresses or balance. Each one does see your phone’s internet address.", color = Palette.muted)
+}
+
+@Composable
+private fun AddServer(model: AppModel, back: () -> Unit) {
+    val state = model.newServerState
+    val used = model.repo.servers
+    val good = state is ServerState.Answers && state.agrees != false
+    Page("Add a server", back, {
+        Message(model.message)
+        if (good) {
+            Action("Add this server", enabled = !model.busy) { model.addServer() }
+        } else {
+            val ready = model.newServer.isNotBlank() && state !is ServerState.Checking
+            Action(if (state is ServerState.Checking) "Checking" else "Check it", enabled = ready) { model.checkNewServer() }
+        }
+    }) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Field("Server address", model.newServer, model::typeServer, "https://", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
+            PasteOrScan({ model.typeServer(it); model.checkNewServer() }) { model.show(Screen.SCAN_SERVER) }
+        }
+        when (state) {
+            null, is ServerState.Checking -> {}
+            is ServerState.Broken -> Message(state.problem)
+            is ServerState.Answers -> Column(
+                Modifier.fillMaxWidth().background(Palette.raised).border(1.dp, Palette.rule).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Passed("It answers, at block ${count(state.tipHeight)}")
+                Passed("It’s on the right network")
+                if (state.agrees == true) Passed("It agrees with your wallet")
+                if (state.agrees == false) Message("It disagrees with your wallet about the chain. One of your servers is wrong, so don’t add it unless you’re sure it isn’t this one.")
+            }
+        }
+        val others = model.listed
+        if (others.isNotEmpty()) Column {
+            Text("Listed on electuary.xyz", Modifier.padding(bottom = 10.dp).semantics { heading() }, style = Type.heading)
+            for (server in others) {
+                HorizontalDivider(color = Palette.rule)
+                Row(Modifier.heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(host(server.url), style = Type.data)
+                        Text("Run by ${server.operator}", style = Type.small, color = Palette.muted)
+                    }
+                    if (server.url in used) {
+                        Text("Added", style = Type.small, color = Palette.muted)
+                    } else {
+                        Action("Use", Modifier, Look.QUIET) {
+                            model.typeServer(server.url)
+                            model.checkNewServer()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Passed(text: String) = Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Icon(painterResource(R.drawable.check), null, Modifier.size(16.dp), tint = Palette.good)
+    Text(text, style = Type.small, color = Palette.soft)
 }

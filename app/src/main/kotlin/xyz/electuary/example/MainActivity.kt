@@ -2,9 +2,11 @@ package xyz.electuary.example
 
 import android.Manifest
 import android.app.Application
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,12 +29,26 @@ import xyz.electuary.Network
 import xyz.electuary.Payment
 import xyz.electuary.SendAmount
 import xyz.electuary.WalletException
+import xyz.electuary.checkAddress
 import xyz.electuary.newPhrase
 import xyz.electuary.newWalletBirthday
 
-enum class Screen { HOME, NEW_PHRASE, RESTORE, RECEIVE, SEND, REVIEW, SETTINGS }
+enum class Screen(val parent: Screen?) {
+    HOME(null),
+    NEW_PHRASE(HOME),
+    RESTORE(HOME),
+    RECEIVE(HOME),
+    SEND(HOME),
+    SCAN_ADDRESS(SEND),
+    REVIEW(SEND),
+    SETTINGS(HOME),
+    PHRASE(SETTINGS),
+    SERVERS(SETTINGS),
+    ADD_SERVER(SERVERS),
+    SCAN_SERVER(ADD_SERVER),
+}
 
-/** What has to outlive a rotation: the screen, and work that's half done. */
+/** What has to outlive a rotation: the screen, what's typed, and work that's half done. */
 class AppModel(app: Application) : AndroidViewModel(app) {
     val repo = (app as ExampleApp).repo
     var screen by mutableStateOf(Screen.HOME)
@@ -42,9 +58,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** The result of the last action, good or bad. */
     var message by mutableStateOf<String?>(null)
+        private set
     var phrase by mutableStateOf<ByteArray?>(null)
         private set
     var payment by mutableStateOf<Payment?>(null)
+        private set
+
+    var to by mutableStateOf("")
+    var amount by mutableStateOf("")
+    var all by mutableStateOf(false)
+    var fee by mutableStateOf(Fee.NORMAL)
+
+    var servers by mutableStateOf(emptyMap<String, ServerState>())
+        private set
+    var listed by mutableStateOf(emptyList<Listed>())
+        private set
+    var newServer by mutableStateOf("")
+        private set
+    var newServerState by mutableStateOf<ServerState?>(null)
+        private set
+    var notifies by mutableStateOf(repo.notifies)
         private set
 
     fun show(next: Screen) {
@@ -52,6 +85,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         phrase?.fill(0)
         phrase = if (next == Screen.NEW_PHRASE) newPhrase() else null
         if (next != Screen.REVIEW) payment = null
+        if (next == Screen.HOME) {
+            to = ""
+            amount = ""
+            all = false
+            fee = Fee.NORMAL
+        }
+        if (next == Screen.SERVERS) checkServers()
+        if (next == Screen.ADD_SERVER && screen == Screen.SERVERS) {
+            typeServer("")
+            viewModelScope.launch { listed = repo.listed() }
+        }
         message = null
         screen = next
     }
@@ -106,9 +150,27 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return askOwner(activity, "Protect the recovery phrase")
     }
 
-    fun review(activity: FragmentActivity, address: String, amount: SendAmount) = act {
+    fun showPhrase(activity: FragmentActivity) = act {
+        if (askOwner(activity, "Show the recovery phrase")) {
+            goTo(Screen.PHRASE)
+            phrase = repo.phrases.read()
+        }
+    }
+
+    fun scannedAddress(text: String) {
+        to = text.trim()
+        show(Screen.SEND)
+    }
+
+    fun review(activity: FragmentActivity, amount: SendAmount) = act {
+        // Catches a mistyped address before asking for a fingerprint.
+        val address = try {
+            checkAddress(to, repo.network).address
+        } catch (e: WalletException) {
+            error("That isn’t a valid address. Check it for a typo, or scan it instead.")
+        }
         if (askOwner(activity, "Sign a payment")) {
-            payment = repo.prepare(address, amount)
+            payment = repo.prepare(address, amount, fee)
             goTo(Screen.REVIEW)
         }
     }
@@ -118,11 +180,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         try {
             repo.send(sending)
             goTo(Screen.HOME)
-            message = "Sent. It's pending until a block includes it."
         } catch (e: WalletException.Unsure) {
             goTo(Screen.HOME)
             message = "The connection dropped, so this may or may not have been sent. Don't pay again: " +
-                "it's listed as pending, and Send again is safe."
+                "it's listed below, and Send again is safe."
         }
     }
 
@@ -135,9 +196,60 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (askOwner(activity, "Look for more addresses")) repo.syncUnlocked()
     }
 
-    fun saveServers(text: String) = act {
-        repo.servers = text.lines().map(String::trim).filter(String::isNotEmpty)
-        message = "Saved."
+    fun checkServers() {
+        val urls = repo.servers
+        servers = urls.associateWith { ServerState.Checking }
+        for (url in urls) viewModelScope.launch {
+            val found = repo.check(url)
+            if (url in servers) servers = servers + (url to found)
+        }
+    }
+
+    fun typeServer(text: String) {
+        newServer = text.trim()
+        newServerState = null
+    }
+
+    /** Check the server that's been typed, scanned or picked, so it can be added. */
+    fun checkNewServer() {
+        if ("://" !in newServer) newServer = "https://$newServer"
+        newServer = newServer.trimEnd('/')
+        val url = newServer
+        newServerState = ServerState.Checking
+        viewModelScope.launch {
+            val found = repo.check(url)
+            if (newServer == url) newServerState = found
+        }
+    }
+
+    fun scannedServer(text: String) {
+        show(Screen.ADD_SERVER)
+        typeServer(text)
+        checkNewServer()
+    }
+
+    fun addServer() = act {
+        repo.servers = (repo.servers + newServer).distinct()
+        goTo(Screen.SERVERS)
+        repo.startSync()
+    }
+
+    fun removeServer(url: String) = act {
+        repo.servers = repo.servers - url
+        servers = servers - url
+        repo.startSync()
+    }
+
+    fun notify(on: Boolean) {
+        repo.notifies = on
+        notifies = on
+        val app = getApplication<Application>()
+        if (on) SyncWorker.schedule(app) else SyncWorker.stop(app)
+    }
+
+    fun rescan() = act {
+        repo.rescan()
+        goTo(Screen.HOME)
     }
 
     fun remove() = act {
@@ -156,7 +268,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         // Keeps the recovery phrase and balance out of screenshots and the recent apps list.
         if (!BuildConfig.DEBUG) {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
@@ -169,7 +281,7 @@ class MainActivity : FragmentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 repo.view.map { it != null }.distinctUntilChanged().collectLatest { hasWallet ->
                     if (hasWallet) {
-                        if (Build.VERSION.SDK_INT >= 33) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        if (Build.VERSION.SDK_INT >= 33 && repo.notifies) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
                         repo.startSync()
                         followLive(repo)
                     }

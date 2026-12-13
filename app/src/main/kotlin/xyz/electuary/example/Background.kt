@@ -38,7 +38,7 @@ class ExampleApp : Application() {
         super.onCreate()
         val channel = NotificationChannel("payments", "Payments", NotificationManager.IMPORTANCE_DEFAULT)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        SyncWorker.schedule(this)
+        if (repo.notifies) SyncWorker.schedule(this)
     }
 }
 
@@ -65,7 +65,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private fun notify(grains: Long) {
         val open = Intent(applicationContext, MainActivity::class.java)
         val notification = Notification.Builder(applicationContext, "payments")
-            .setSmallIcon(R.drawable.icon)
+            .setSmallIcon(R.drawable.notify)
             .setContentTitle("Payment received")
             .setContentText("${xsl(grains.toULong())} XSL")
             .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -76,6 +76,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     companion object {
+        fun stop(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork("sync")
+        }
+
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS)
                 .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))

@@ -22,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import xyz.electuary.Account
 import xyz.electuary.Balance
+import xyz.electuary.FeeBump
 import xyz.electuary.HistoryEntry
 import xyz.electuary.HttpServer
 import xyz.electuary.Network
@@ -60,6 +61,8 @@ data class WalletView(
     val tipHeight: ULong?,
     /** Payments that may not have reached a server, so it's worth offering to send them again. */
     val unsure: Set<String>,
+    /** Payments this wallet sent that haven't confirmed, so their fees can still be raised. */
+    val pending: Set<String>,
     /** What the sync is doing, or null when there isn't one. */
     val syncing: Syncing? = null,
     /** How many servers agreed at the last sync, or null before the first one since the app started. */
@@ -86,6 +89,11 @@ class WalletRepo(context: Context) {
     private var unsure: Set<String>
         get() = settings.getStringSet("unsure", emptySet())!!
         set(txids) = settings.edit().putStringSet("unsure", txids).apply()
+
+    /** Whether to keep amounts off the screen and out of notifications. */
+    var hidden: Boolean
+        get() = settings.getBoolean("hidden", false)
+        set(on) = settings.edit().putBoolean("hidden", on).apply()
 
     var notifies: Boolean
         get() = settings.getBoolean("notify", true)
@@ -267,6 +275,14 @@ class WalletRepo(context: Context) {
         }
     }
 
+    /** Build and sign a higher fee for a payment that's stuck, without sending it. Call [askOwner] first. */
+    suspend fun prepareBump(txid: String): FeeBump = change {
+        val rate = feeRates(connect(servers.first())).priority
+        unlocked { it.prepareBump(txid, rate) }
+    }
+
+    suspend fun send(bump: FeeBump): Sent = change { it.submitBump(servers.map(::connect), bump) }
+
     suspend fun sendAgain(txid: String): Sent = change {
         it.resubmit(servers.map(::connect), txid).also { unsure -= txid }
     }
@@ -312,12 +328,14 @@ class WalletRepo(context: Context) {
     private fun refresh() {
         val wallet = wallet ?: return
         val account = Account.Main
+        val pending = wallet.pending().toSet()
         val fresh = WalletView(
             balance = wallet.balance(account),
             history = wallet.history(account).reversed(),
             address = runCatching { wallet.receiveAddress(account) }.getOrNull(),
             tipHeight = wallet.tipHeight(),
-            unsure = unsure intersect wallet.pending().toSet(),
+            unsure = unsure intersect pending,
+            pending = pending,
         )
         shown.update {
             fresh.copy(

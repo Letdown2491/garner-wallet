@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import xyz.electuary.FeeBump
 import xyz.electuary.Network
 import xyz.electuary.Payment
 import xyz.electuary.SendAmount
@@ -41,6 +42,8 @@ enum class Screen(val parent: Screen?) {
     SEND(HOME),
     SCAN_ADDRESS(SEND),
     REVIEW(SEND),
+    PAYMENT(HOME),
+    BUMP(PAYMENT),
     SETTINGS(HOME),
     PHRASE(SETTINGS),
     SERVERS(SETTINGS),
@@ -64,6 +67,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var payment by mutableStateOf<Payment?>(null)
         private set
 
+    var bump by mutableStateOf<FeeBump?>(null)
+        private set
+
+    /** The payment on the details screen. */
+    var selected by mutableStateOf<String?>(null)
+        private set
+    var refreshing by mutableStateOf(false)
+        private set
+    var hidden by mutableStateOf(repo.hidden)
+        private set
+
     var to by mutableStateOf("")
     var amount by mutableStateOf("")
     var all by mutableStateOf(false)
@@ -85,6 +99,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         phrase?.fill(0)
         phrase = if (next == Screen.NEW_PHRASE) newPhrase() else null
         if (next != Screen.REVIEW) payment = null
+        if (next != Screen.BUMP) bump = null
         if (next == Screen.HOME) {
             to = ""
             amount = ""
@@ -187,6 +202,51 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Sync because someone pulled the screen down, and show that it's happening. */
+    fun refresh() {
+        if (refreshing) return
+        refreshing = true
+        viewModelScope.launch {
+            try {
+                repo.startSync().await()
+            } catch (e: WalletException) {
+                // The home screen shows what went wrong.
+            } finally {
+                refreshing = false
+            }
+        }
+    }
+
+    fun hide(on: Boolean) {
+        repo.hidden = on
+        hidden = on
+    }
+
+    fun showPayment(txid: String) {
+        selected = txid
+        show(Screen.PAYMENT)
+    }
+
+    fun reviewBump(activity: FragmentActivity) = act {
+        val txid = selected ?: return@act
+        if (askOwner(activity, "Raise the fee")) {
+            bump = repo.prepareBump(txid)
+            goTo(Screen.BUMP)
+        }
+    }
+
+    fun sendBump() = act {
+        val sending = bump ?: return@act
+        try {
+            repo.send(sending)
+            selected = sending.details().txid
+            goTo(Screen.PAYMENT)
+        } catch (e: WalletException.Unsure) {
+            goTo(Screen.PAYMENT)
+            message = "The connection dropped, so the new fee may or may not apply. The payment can only go through once."
+        }
+    }
+
     fun sendAgain(txid: String) = act {
         repo.sendAgain(txid)
         message = "Sent again."
@@ -254,6 +314,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun remove() = act {
         repo.remove()
+        hidden = repo.hidden
+        notifies = repo.notifies
         goTo(Screen.HOME)
     }
 

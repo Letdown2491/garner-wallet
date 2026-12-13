@@ -1,5 +1,6 @@
 package xyz.electuary.example
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.text.format.DateUtils
@@ -29,10 +30,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +68,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.zxing.BarcodeFormat
@@ -88,6 +94,9 @@ fun grains(xsl: String): ULong? =
     runCatching { BigDecimal(xsl.trim().replace(',', '.')).movePointRight(8).longValueExact() }
         .getOrNull()?.takeIf { it > 0 }?.toULong()
 
+/** An amount, or a mask that's the same for every amount, so it doesn't give away the size. */
+private fun amount(grains: ULong, hidden: Boolean) = if (hidden) "**.****" else xsl(grains)
+
 private fun count(n: ULong): String = NumberFormat.getIntegerInstance().format(n.toLong())
 
 private fun host(url: String) = url.substringAfter("://")
@@ -108,6 +117,8 @@ fun App(model: AppModel, activity: FragmentActivity) {
             Screen.SEND -> Send(model, view, activity, back)
             Screen.SCAN_ADDRESS -> Scanner(back, model::scannedAddress)
             Screen.REVIEW -> Review(model, view, back)
+            Screen.PAYMENT -> PaymentDetails(model, view, activity, back)
+            Screen.BUMP -> Bump(model, back)
             Screen.SETTINGS -> Settings(model, activity, back)
             Screen.PHRASE -> ShowPhrase(model, back)
             Screen.SERVERS -> Servers(model, back)
@@ -192,10 +203,26 @@ private fun Restore(model: AppModel, activity: FragmentActivity, back: () -> Uni
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Home(model: AppModel, view: WalletView, activity: FragmentActivity) {
-    LazyColumn(
+    val pull = rememberPullToRefreshState()
+    PullToRefreshBox(
+        model.refreshing,
+        model::refresh,
         Modifier.fillMaxSize().safeDrawingPadding(),
+        pull,
+        indicator = {
+            PullToRefreshDefaults.Indicator(pull, model.refreshing, Modifier.align(Alignment.TopCenter), containerColor = Palette.block, color = Palette.gold)
+        },
+    ) { HomeList(model, view, activity) }
+}
+
+@Composable
+private fun HomeList(model: AppModel, view: WalletView, activity: FragmentActivity) {
+    val hidden = model.hidden
+    LazyColumn(
+        Modifier.fillMaxSize(),
         contentPadding = PaddingValues(24.dp, 8.dp, 24.dp, 24.dp),
     ) {
         item {
@@ -207,14 +234,16 @@ private fun Home(model: AppModel, view: WalletView, activity: FragmentActivity) 
                 }
             }
             Spacer(Modifier.height(32.dp))
-            BigAmount(view.balance.spendable)
+            Box(
+                Modifier.clickable(onClickLabel = if (hidden) "Show amounts" else "Hide amounts") { model.hide(!hidden) },
+            ) { BigAmount(view.balance.spendable, hidden) }
             val b = view.balance
             if (b.incoming > 0uL) {
                 // Change from the wallet's own payments comes back this way too.
                 val why = if (b.outgoing > 0uL) "once your payment is in a block" else "on its way in"
-                Text("+${xsl(b.incoming)} $why", style = Type.small, color = Palette.gold)
+                Text("+${amount(b.incoming, hidden)} $why", style = Type.small, color = Palette.gold)
             }
-            if (b.immature > 0uL) Text("${xsl(b.immature)} mined, not ready to spend", style = Type.small, color = Palette.soft)
+            if (b.immature > 0uL) Text("${amount(b.immature, hidden)} mined, not ready to spend", style = Type.small, color = Palette.soft)
             Spacer(Modifier.height(24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Action("Receive", Modifier.weight(1f), Look.LINE) { model.show(Screen.RECEIVE) }
@@ -244,7 +273,7 @@ private fun Home(model: AppModel, view: WalletView, activity: FragmentActivity) 
         }
         items(view.history, key = { it.txid }) { entry ->
             HorizontalDivider(color = Palette.rule)
-            Entry(entry)
+            Entry(entry, hidden) { model.showPayment(entry.txid) }
             if (entry.txid in view.unsure) {
                 Action("Send again", Modifier.padding(bottom = 12.dp), Look.QUIET, !model.busy) { model.sendAgain(entry.txid) }
             }
@@ -253,8 +282,8 @@ private fun Home(model: AppModel, view: WalletView, activity: FragmentActivity) 
 }
 
 @Composable
-private fun BigAmount(grains: ULong) {
-    val text = xsl(grains)
+private fun BigAmount(grains: ULong, hidden: Boolean = false) {
+    val text = amount(grains, hidden)
     Text(
         buildAnnotatedString {
             append(text)
@@ -294,7 +323,7 @@ private fun Chain(view: WalletView, onClick: () -> Unit) {
                 view.problem != null && syncing == null -> Text("Couldn’t sync", style = Type.small, color = Palette.warning)
                 view.agreed == null -> {}
                 view.agreed >= 2 -> Text("${view.agreed} servers agree", style = Type.small, color = Palette.good)
-                else -> Text("Only 1 server", style = Type.small, color = Palette.gold)
+                else -> Text("${view.agreed} server", style = Type.small, color = Palette.soft)
             }
         }
     }
@@ -303,11 +332,11 @@ private fun Chain(view: WalletView, onClick: () -> Unit) {
 private const val BLOCKS = 24
 
 @Composable
-private fun Entry(entry: HistoryEntry) =
-    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Entry(entry: HistoryEntry, hidden: Boolean, onClick: () -> Unit) =
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Show details", onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         val waiting = entry.height == null
         Column(Modifier.weight(1f)) {
-            Text(if (entry.coinbase) "Mined" else if (entry.net < 0) "Sent" else "Received")
+            Text(kind(entry))
             val context = LocalContext.current
             val time = entry.time
             val detail = when {
@@ -318,8 +347,100 @@ private fun Entry(entry: HistoryEntry) =
             Text(detail, style = Type.small, color = if (waiting) Palette.gold else Palette.muted)
         }
         val sign = if (entry.net < 0) "-" else "+"
-        Text(sign + xsl(abs(entry.net).toULong()), style = Type.data, color = if (waiting) Palette.gold else Palette.ink)
+        Text(sign + amount(abs(entry.net).toULong(), hidden), style = Type.data, color = if (waiting) Palette.gold else Palette.ink)
     }
+
+private fun kind(entry: HistoryEntry) = when {
+    entry.coinbase -> "Mined"
+    entry.net >= 0 -> "Received"
+    entry.paid.isEmpty() -> "Moved to yourself"
+    else -> "Sent"
+}
+
+@Composable
+private fun PaymentDetails(model: AppModel, view: WalletView, activity: FragmentActivity, back: () -> Unit) {
+    val entry = view.history.find { it.txid == model.selected }
+    val clipboard = LocalClipboard.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var copied by remember { mutableStateOf(false) }
+    if (entry == null) return Page("Payment", back) {
+        Text("This payment isn’t in the wallet any more. Another one may have replaced it.", color = Palette.soft)
+    }
+    val height = entry.height
+    Page(kind(entry), back, {
+        Message(model.message)
+        if (height == null && entry.txid in view.pending) {
+            Action(if (model.busy) "Preparing" else "Speed it up", enabled = !model.busy) { model.reviewBump(activity) }
+        }
+        if (model.repo.network == Network.MAINNET) {
+            Action("View in block explorer", look = Look.QUIET) {
+                val page = Intent(Intent.ACTION_VIEW, "https://explorer.scruple.money/tx/${entry.txid}".toUri())
+                try {
+                    context.startActivity(page)
+                } catch (e: ActivityNotFoundException) {
+                    // The phone has no browser.
+                }
+            }
+            Text("The explorer will see your internet address and which payment you looked up.", style = Type.small, color = Palette.muted)
+        }
+    }) {
+        val sent = if (entry.net < 0) entry.paid.fold(0uL) { sum, p -> sum + p.amount } else 0uL
+        BigAmount(if (sent > 0uL) sent else abs(entry.net).toULong())
+        if (entry.paid.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (entry.net < 0) "To" else "To your address", style = Type.small, color = Palette.soft)
+            for (paid in entry.paid) {
+                SelectionContainer { Text(paid.address, style = Type.data) }
+                if (entry.paid.size > 1) Text("${xsl(paid.amount)} XSL", style = Type.small, color = Palette.soft)
+            }
+        }
+        Column {
+            val fee = entry.fee
+            if (entry.net < 0 && fee != null) {
+                Line("Fee", xsl(fee))
+                if (sent > 0uL) Line("Total", xsl(sent + fee), strong = true)
+            }
+            if (height == null) {
+                Line("Status", "Waiting for a block")
+            } else {
+                val time = entry.time
+                if (time != null) {
+                    val format = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH
+                    Line("Date", DateUtils.formatDateTime(context, time.toLong() * 1000, format))
+                }
+                Line("Block", count(height))
+                view.tipHeight?.takeIf { it >= height }?.let { Line("Confirmations", count(it - height + 1uL)) }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Transaction ID", style = Type.small, color = Palette.soft)
+            Text(entry.txid, style = Type.small)
+            Action(if (copied) "Copied" else "Copy ID", Modifier, Look.QUIET) {
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Transaction ID", entry.txid)))
+                    copied = true
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Bump(model: AppModel, back: () -> Unit) {
+    val details = remember(model.bump) { model.bump?.details() } ?: return
+    Page("Speed it up", back, {
+        Message(model.message)
+        Action(if (model.busy) "Sending" else "Pay the higher fee", enabled = !model.busy) { model.sendBump() }
+        Action("Cancel", look = Look.QUIET, enabled = !model.busy, onClick = back)
+    }) {
+        Text("Miners pick the payments that pay them most. A higher fee gets yours into a block sooner. The person you’re paying still gets the same amount.", color = Palette.soft)
+        Column {
+            Line("Fee now", xsl(details.oldFee))
+            Line("New fee", xsl(details.fee), strong = true)
+            Line("Extra cost", xsl(details.fee - details.oldFee))
+        }
+    }
+}
 
 @Composable
 private fun Receive(view: WalletView, back: () -> Unit) {
@@ -401,7 +522,7 @@ private fun Send(model: AppModel, view: WalletView, activity: FragmentActivity, 
             val shown = if (model.all) "Everything" else model.amount
             Field("Amount in XSL", shown, { model.amount = it }, "0", enabled = !model.all, keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${xsl(view.balance.spendable)} to spend", Modifier.weight(1f), style = Type.small, color = Palette.muted)
+                Text("${amount(view.balance.spendable, model.hidden)} to spend", Modifier.weight(1f), style = Type.small, color = Palette.muted)
                 Action(if (model.all) "Type an amount" else "Send all", Modifier, Look.QUIET) { model.all = !model.all }
             }
         }
@@ -449,7 +570,7 @@ private fun Review(model: AppModel, view: WalletView, back: () -> Unit) {
             val total = details.amount + details.fee
             Line("Fee", xsl(details.fee))
             Line("Total", xsl(total), strong = true)
-            if (view.balance.spendable >= total) Line("Left over", xsl(view.balance.spendable - total))
+            if (!model.hidden && view.balance.spendable >= total) Line("Left over", xsl(view.balance.spendable - total))
         }
         Text("Signed, but not sent yet. Once it’s in a block, nobody can undo it.", color = Palette.soft)
     }

@@ -22,7 +22,7 @@ cd kotlin/example
 ../gradlew installDebug
 ```
 
-`installRelease` installs a build shrunk by R8, as a published app would be.
+`installRelease` installs a build shrunk by R8, as a published app would be. It's signed with your debug key unless you add `-Psigning=FILE`, where the file gives the `storeFile` and `password` of a keystore whose key is called `garner`. Phones only accept updates signed with the same key, so keep a backup of it.
 
 ## Try it without real coins
 

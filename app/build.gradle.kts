@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -18,8 +20,22 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    // Garner's own signing key, described by a file outside the repository. Without it, release
+    // builds use the debug key, which is fine for trying the app out.
+    val ownKey = providers.gradleProperty("signing").orNull?.let { path ->
+        val key = Properties().apply { file(path).inputStream().use(::load) }
+        signingConfigs.create("garner") {
+            storeFile = file(key.getProperty("storeFile"))
+            storePassword = key.getProperty("password")
+            keyAlias = "garner"
+            keyPassword = key.getProperty("password")
+        }
+    }
+
     buildTypes {
         debug {
+            // Installs beside a release build, whose key and wallet are different.
+            applicationIdSuffix = ".debug"
             // Offers the devnet on a computer connected by USB. See README.md.
             buildConfigField("boolean", "TEST_CHAIN", "true")
         }
@@ -27,8 +43,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // It's an example, so it's never published, and any key will do.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = ownKey ?: signingConfigs.getByName("debug")
             val testChain = providers.gradleProperty("testChain").getOrElse("false")
             buildConfigField("boolean", "TEST_CHAIN", testChain)
         }

@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: garner-wallet
+
+      - uses: actions/checkout@v7
+        with:
+          repository: Letdown2491/electuary
+          path: electuary
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: electuary
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Build Electuary's library
+        run: electuary/kotlin/generate.sh
+
+      # The release build runs R8, which breaks the app if a keep rule is wrong.
+      - name: Check and build
+        working-directory: garner-wallet
+        run: ./gradlew --no-daemon lintDebug assembleDebug assembleRelease

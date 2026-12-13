@@ -1,6 +1,6 @@
 # Garner Wallet
 
-Garner is a small Android wallet that shows how to use the Electuary library in an Android app. It makes or restores a wallet, syncs, shows the balance and payments, sends and receives, and lets people choose their servers. It's sample code: nobody has audited it, so don't keep real savings in it.
+Garner is a small Android wallet for [Scruple](https://scruple.money) that never tells servers which addresses are yours. It's built on [Electuary](https://github.com/Letdown2491/electuary), and shows how to use Electuary's Kotlin library in an app. It makes or restores a wallet, syncs, shows the balance and payments, sends and receives, and lets people choose their servers. Nobody has independently audited it, so don't keep real savings in it.
 
 ## What to copy
 
@@ -14,25 +14,29 @@ The wallet opens locked. The app asks for a fingerprint or screen lock only to s
 
 ## Build it
 
-You need what [the library needs](../README.md), and a phone with a 64-bit ARM processor. Build the native library first, then the app:
+You need what [the library needs](https://github.com/Letdown2491/electuary/blob/main/kotlin/README.md#build-it), and a phone with a 64-bit ARM processor. Put Electuary's repository beside this one, build its native library, then build the app:
 
 ```sh
-kotlin/generate.sh
-cd kotlin/example
-../gradlew installDebug
+git clone https://github.com/Letdown2491/electuary ../electuary
+../electuary/kotlin/generate.sh
+./gradlew installDebug
 ```
+
+If Electuary is somewhere else, add `-Pelectuary=PATH`.
 
 `installRelease` installs a build shrunk by R8, as a published app would be. It's signed with your debug key unless you add `-Psigning=FILE`, where the file gives the `storeFile` and `password` of a keystore whose key is called `garner`. Phones only accept updates signed with the same key, so keep a backup of it.
 
 ## Try it without real coins
 
-Debug builds can use a private test chain on your computer. Run these from the repository:
+Debug builds can use a private test chain on your computer. Run these from here:
 
 ```sh
-tools/phone-devnet.sh               # leave it running
-adb reverse tcp:8750 tcp:8750       # in another terminal, with the phone connected
+../electuary/tools/phone-devnet.sh               # leave it running
+adb reverse tcp:8750 tcp:8750                    # in another terminal, with the phone connected
 ```
 
-Tick "Use the test chain on this computer" when making a wallet, then mine some coins to its address with `tools/phone-devnet.sh mine ADDRESS 5`. To try the shrunk build this way, install it with `../gradlew installRelease -PtestChain=true`.
+Tick "Use the test chain on this computer" when making a wallet, then mine some coins to its address with `../electuary/tools/phone-devnet.sh mine ADDRESS 5`. To try the shrunk build this way, install it with `./gradlew installRelease -PtestChain=true`.
 
-The fonts are Chivo Mono and Newsreader, under the [SIL Open Font License](licences).
+## Licence
+
+Garner is free to use and change under the [MIT licence](LICENSE). The fonts are Chivo Mono and Newsreader, under the [SIL Open Font License](licences).

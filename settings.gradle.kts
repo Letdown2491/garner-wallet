@@ -16,7 +16,8 @@ dependencyResolutionManagement {
 
 rootProject.name = "garner-wallet"
 
-// Builds the library from this repository in place of xyz.electuary:electuary-android.
-includeBuild("..")
+// The library isn't on Maven Central yet, so it's built from a copy of Electuary's repository,
+// which takes the place of xyz.electuary:electuary-android.
+includeBuild(providers.gradleProperty("electuary").getOrElse("../electuary") + "/kotlin")
 
 include(":app")

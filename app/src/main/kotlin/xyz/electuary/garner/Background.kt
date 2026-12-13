@@ -17,7 +17,6 @@ import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -58,15 +57,16 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             return Result.retry()
         }
         val received = repo.view.value?.history.orEmpty().filter { it.txid !in known && it.net > 0 }
-        if (received.isNotEmpty()) notify(received.sumOf { it.net })
+        // Until it's in a block, a payment is only a server's word.
+        if (received.isNotEmpty()) notify(received.sumOf { it.net }, received.all { it.height != null })
         return Result.success()
     }
 
-    private fun notify(grains: Long) {
+    private fun notify(grains: Long, confirmed: Boolean) {
         val open = Intent(applicationContext, MainActivity::class.java)
         val notification = Notification.Builder(applicationContext, "payments")
             .setSmallIcon(R.drawable.notify)
-            .setContentTitle("Payment received")
+            .setContentTitle(if (confirmed) "Payment received" else "Payment on its way")
             .apply { if (!(applicationContext as GarnerApp).repo.hidden) setContentText("${xsl(grains.toULong())} XSL") }
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(PendingIntent.getActivity(applicationContext, 0, open, PendingIntent.FLAG_IMMUTABLE))
@@ -90,7 +90,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 }
 
-private val http by lazy { OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).build() }
+// A redirect could send the wallet to a server nobody chose.
+private val http by lazy {
+    OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
+}
+
+/** The largest message an honest server sends is far smaller. */
+private const val MAX_MESSAGE = 1 shl 20
 
 /** One connection to a server's live stream. The flow ends when the connection does. */
 private fun connection(server: String): Flow<ByteArray> = callbackFlow {
@@ -98,7 +104,8 @@ private fun connection(server: String): Flow<ByteArray> = callbackFlow {
     val request = Request.Builder().url(url).header("User-Agent", "electuary").build()
     val socket = http.newWebSocket(request, object : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            trySend(bytes.toByteArray())
+            // One that sends too much, or too fast to keep up with, is dropped.
+            if (bytes.size > MAX_MESSAGE || trySend(bytes.toByteArray()).isFailure) close()
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -110,7 +117,7 @@ private fun connection(server: String): Flow<ByteArray> = callbackFlow {
         }
     })
     awaitClose { socket.cancel() }
-}.buffer(Channel.UNLIMITED)
+}.buffer(256)
 
 /** Follow a server's live stream until cancelled, reconnecting when it drops. */
 suspend fun followLive(repo: WalletRepo) {

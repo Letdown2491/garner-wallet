@@ -50,8 +50,11 @@ fun Scanner(onBack: () -> Unit, onFound: (String) -> Unit) = Page("Scan a code",
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
     LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.CAMERA) }
-    if (allowed) {
-        Camera(onFound)
+    var broken by remember { mutableStateOf(false) }
+    if (broken) {
+        Text("The camera can’t be used right now. Go back and paste instead.", color = Palette.soft)
+    } else if (allowed) {
+        Camera(onFound) { broken = true }
         Text("Point the camera at a QR code.", color = Palette.soft)
     } else {
         Text("The app needs your permission to use the camera. You can also go back and paste instead.", color = Palette.soft)
@@ -60,7 +63,7 @@ fun Scanner(onBack: () -> Unit, onFound: (String) -> Unit) = Page("Scan a code",
 }
 
 @Composable
-private fun Camera(onFound: (String) -> Unit) {
+private fun Camera(onFound: (String) -> Unit, onBroken: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val found by rememberUpdatedState(onFound)
@@ -90,11 +93,15 @@ private fun Camera(onFound: (String) -> Unit) {
                     }
                 }
             }
-            future.get().bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            try {
+                future.get().bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            } catch (e: Exception) {
+                onBroken()  // there's no camera on the back, or it won't start
+            }
         }, main)
         onDispose {
             open = false
-            if (future.isDone) future.get().unbindAll()
+            if (future.isDone) try { future.get().unbindAll() } catch (_: Exception) {}
             worker.shutdown()
         }
     }

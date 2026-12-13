@@ -3,6 +3,7 @@ package xyz.electuary.garner
 import android.content.Context
 import android.util.AtomicFile
 import java.io.File
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -254,16 +255,19 @@ class WalletRepo(context: Context) {
         unlocked { startSync().await() }
     }
 
-    /** Build and sign a payment, without sending it. Call [askOwner] first. */
-    suspend fun prepare(address: String, amount: SendAmount, fee: Fee): Payment = change {
-        val rates = feeRates(connect(servers.first()))
-        val rate = when (fee) {
+    /** The going rate. Get it before [askOwner], as the phrase can only be read for a few seconds after. */
+    suspend fun rate(fee: Fee): ULong = withContext(Dispatchers.Default) {
+        val rates = feeRates(servers.map(::connect))
+        when (fee) {
             Fee.LOW -> rates.minimum
             Fee.NORMAL -> rates.normal
             Fee.PRIORITY -> rates.priority
         }
-        unlocked { it.preparePayment(address, amount, rate) }
     }
+
+    /** Build and sign a payment, without sending it. Call [askOwner] first. */
+    suspend fun prepare(address: String, amount: SendAmount, rate: ULong): Payment =
+        change { unlocked { it.preparePayment(address, amount, rate) } }
 
     /** Send a payment. If this throws [WalletException.Unsure], it may have been sent. */
     suspend fun send(payment: Payment): Sent = change {
@@ -276,10 +280,7 @@ class WalletRepo(context: Context) {
     }
 
     /** Build and sign a higher fee for a payment that's stuck, without sending it. Call [askOwner] first. */
-    suspend fun prepareBump(txid: String): FeeBump = change {
-        val rate = feeRates(connect(servers.first())).priority
-        unlocked { it.prepareBump(txid, rate) }
-    }
+    suspend fun prepareBump(txid: String, rate: ULong): FeeBump = change { unlocked { it.prepareBump(txid, rate) } }
 
     suspend fun send(bump: FeeBump): Sent = change { it.submitBump(servers.map(::connect), bump) }
 
@@ -289,7 +290,20 @@ class WalletRepo(context: Context) {
 
     /** Take in a message from the live stream. */
     suspend fun onStreamMessage(message: ByteArray) {
-        val wallet = wallet ?: return
+        if (!changing.tryLock()) {
+            // Something is changing the wallet. Catch up with a sync afterwards, rather than get in
+            // the way of a payment.
+            syncIn(Random.nextLong(2_000, 10_000))
+            return
+        }
+        try {
+            wallet?.let { take(it, message) }
+        } finally {
+            changing.unlock()
+        }
+    }
+
+    private fun take(wallet: Wallet, message: ByteArray) {
         when (val action = wallet.onStreamMessage(message)) {
             is StreamAction.Nothing -> {}
             is StreamAction.Changed -> {
@@ -297,7 +311,7 @@ class WalletRepo(context: Context) {
                 refresh()
             }
             is StreamAction.Sync -> syncIn(action.afterMs.toLong())
-            is StreamAction.Warn -> shown.update { it?.copy(warnings = it.warnings + action.text) }
+            is StreamAction.Warn -> shown.update { it?.copy(warnings = (it.warnings + action.text).distinct()) }
         }
     }
 

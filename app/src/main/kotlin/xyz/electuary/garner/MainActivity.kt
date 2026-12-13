@@ -184,8 +184,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         } catch (e: WalletException) {
             error("That isn’t a valid address. Check it for a typo, or scan it instead.")
         }
+        val rate = repo.rate(fee)
         if (askOwner(activity, "Sign a payment")) {
-            payment = repo.prepare(address, amount, fee)
+            payment = repo.prepare(address, amount, rate)
             goTo(Screen.REVIEW)
         }
     }
@@ -229,8 +230,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun reviewBump(activity: FragmentActivity) = act {
         val txid = selected ?: return@act
+        val rate = repo.rate(Fee.PRIORITY)
         if (askOwner(activity, "Raise the fee")) {
-            bump = repo.prepareBump(txid)
+            bump = repo.prepareBump(txid, rate)
             goTo(Screen.BUMP)
         }
     }
@@ -315,8 +317,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun remove() = act {
         repo.remove()
         hidden = repo.hidden
-        notifies = repo.notifies
+        notify(repo.notifies)
         goTo(Screen.HOME)
+    }
+
+    /** Don't leave the words on screen for whoever opens the app next. */
+    fun leave() {
+        if (screen == Screen.PHRASE) show(Screen.SETTINGS)
     }
 
     override fun onCleared() {
@@ -326,6 +333,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
 class MainActivity : FragmentActivity() {
     private val model by viewModels<AppModel>()
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) model.leave()
+    }
+
     private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {

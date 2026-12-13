@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "electuary-example"
+rootProject.name = "garner-wallet"
 
 // Builds the library from this repository in place of xyz.electuary:electuary-android.
 includeBuild("..")

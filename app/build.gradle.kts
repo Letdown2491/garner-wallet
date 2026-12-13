@@ -4,13 +4,13 @@ plugins {
 }
 
 android {
-    namespace = "xyz.electuary.example"
+    namespace = "xyz.electuary.garner"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
-        applicationId = "xyz.electuary.example"
+        applicationId = "xyz.electuary.garner"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

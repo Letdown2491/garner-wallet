@@ -1,4 +1,4 @@
-package xyz.electuary.example
+package xyz.electuary.garner
 
 import android.app.KeyguardManager
 import android.content.Context

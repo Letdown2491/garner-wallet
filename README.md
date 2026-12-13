@@ -1,6 +1,6 @@
-# Example Android wallet
+# Garner Wallet
 
-A small wallet that shows how to use the Electuary library in an Android app. It makes or restores a wallet, syncs, shows the balance and payments, sends and receives, and lets people choose their servers. It's sample code: nobody has audited it, so don't keep real savings in it.
+Garner is a small Android wallet that shows how to use the Electuary library in an Android app. It makes or restores a wallet, syncs, shows the balance and payments, sends and receives, and lets people choose their servers. It's sample code: nobody has audited it, so don't keep real savings in it.
 
 ## What to copy
 

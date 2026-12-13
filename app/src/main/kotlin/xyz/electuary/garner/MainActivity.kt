@@ -1,4 +1,4 @@
-package xyz.electuary.example
+package xyz.electuary.garner
 
 import android.Manifest
 import android.app.Application
@@ -53,7 +53,7 @@ enum class Screen(val parent: Screen?) {
 
 /** What has to outlive a rotation: the screen, what's typed, and work that's half done. */
 class AppModel(app: Application) : AndroidViewModel(app) {
-    val repo = (app as ExampleApp).repo
+    val repo = (app as GarnerApp).repo
     var screen by mutableStateOf(Screen.HOME)
         private set
     var busy by mutableStateOf(false)

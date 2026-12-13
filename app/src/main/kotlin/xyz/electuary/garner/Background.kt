@@ -1,4 +1,4 @@
-package xyz.electuary.example
+package xyz.electuary.garner
 
 import android.app.Application
 import android.app.Notification
@@ -31,7 +31,7 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import xyz.electuary.WalletException
 
-class ExampleApp : Application() {
+class GarnerApp : Application() {
     val repo by lazy { WalletRepo(this) }
 
     override fun onCreate() {
@@ -45,7 +45,7 @@ class ExampleApp : Application() {
 /** Looks for payments every few hours. The wallet stays locked, so it needs nobody's fingerprint. */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val repo = (applicationContext as ExampleApp).repo
+        val repo = (applicationContext as GarnerApp).repo
         val before = repo.view.value ?: return Result.success()  // no wallet yet
         val known = before.history.map { it.txid }.toSet()
         val sync = repo.startSync()
@@ -67,7 +67,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val notification = Notification.Builder(applicationContext, "payments")
             .setSmallIcon(R.drawable.notify)
             .setContentTitle("Payment received")
-            .apply { if (!(applicationContext as ExampleApp).repo.hidden) setContentText("${xsl(grains.toULong())} XSL") }
+            .apply { if (!(applicationContext as GarnerApp).repo.hidden) setContentText("${xsl(grains.toULong())} XSL") }
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(PendingIntent.getActivity(applicationContext, 0, open, PendingIntent.FLAG_IMMUTABLE))
             .setAutoCancel(true)

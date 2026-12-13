@@ -1,4 +1,4 @@
-package xyz.electuary.example
+package xyz.electuary.garner
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -604,6 +604,7 @@ private fun Settings(model: AppModel, activity: FragmentActivity, back: () -> Un
     Page("Settings", back, {
         Message(model.message)
         Text("Version ${BuildConfig.VERSION_NAME}, ${model.repo.network.name.lowercase()}", style = Type.small, color = Palette.muted)
+        Text("Built on Electuary", style = Type.small, color = Palette.muted)
     }) {
         Column {
             val servers = model.repo.servers.size

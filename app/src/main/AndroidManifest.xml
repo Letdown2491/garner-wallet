@@ -6,7 +6,7 @@
     <!-- No backups: the saved wallet lists every address and payment, and the encrypted recovery
          phrase can't be read on another phone anyway. -->
     <application
-        android:name=".ExampleApp"
+        android:name=".GarnerApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@drawable/icon"

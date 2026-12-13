@@ -1,4 +1,4 @@
-package xyz.electuary.example
+package xyz.electuary.garner
 
 import android.Manifest
 import android.content.pm.PackageManager

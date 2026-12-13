@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Electuary Example</string>
+    <string name="app_name">Garner Wallet</string>
     <color name="paper">#13110C</color>
     <color name="icon_back">#F3EFE4</color>
     <style name="Theme" parent="android:Theme.Material.NoActionBar">

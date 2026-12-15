@@ -290,7 +290,14 @@ private fun BigAmount(grains: ULong, unit: Denomination, hidden: Boolean = false
             withStyle(SpanStyle(Palette.muted, 20.sp, letterSpacing = (-0.02).em)) { append(" ${unit.label}") }
         },
         // Long amounts get smaller, so they stay on one line.
-        style = Type.amount.copy(fontSize = if (text.length > 16) 22.sp else if (text.length > 12) 28.sp else if (text.length > 9) 34.sp else 44.sp),
+        style = Type.amount.copy(
+            fontSize = when {
+                text.length > 16 -> 22.sp
+                text.length > 12 -> 28.sp
+                text.length > 9 -> 34.sp
+                else -> 44.sp
+            },
+        ),
         maxLines = 1,
     )
 }
@@ -512,8 +519,13 @@ private fun Send(model: AppModel, view: WalletView, activity: FragmentActivity, 
     val unit = model.unit
     val typed = if (model.all) null else unit.parse(model.amount)
     // Nodes won't pass on a smaller payment, so it's caught here rather than after the fingerprint.
-    val tooSmall = typed != null && typed < SMALLEST_PAYMENT
-    val sending = if (model.all) SendAmount.All else typed?.takeUnless { tooSmall }?.let { SendAmount.Exact(it) }
+    // Sending everything can still fall short once the fee is taken, which only preparing it shows.
+    val tooSmall = (if (model.all) view.balance.spendable else typed ?: SMALLEST_PAYMENT) < SMALLEST_PAYMENT
+    val sending = when {
+        tooSmall -> null
+        model.all -> SendAmount.All
+        else -> typed?.let { SendAmount.Exact(it) }
+    }
     Page("Send", back, {
         Message(model.message)
         Action(if (model.busy) "Preparing" else "Review", enabled = model.to.isNotBlank() && sending != null && !model.busy) {

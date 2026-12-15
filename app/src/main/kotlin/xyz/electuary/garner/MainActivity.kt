@@ -203,7 +203,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             typeAddress(text)
             return
         }
-        if ((link.grains ?: 0uL) > Long.MAX_VALUE.toULong()) {
+        if ((link.grains ?: 0uL) > MOST_GRAINS) {
             message = "The amount in this link is more than any wallet can pay."
             return
         }

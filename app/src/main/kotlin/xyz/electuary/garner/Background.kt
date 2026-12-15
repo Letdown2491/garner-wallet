@@ -67,7 +67,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val notification = Notification.Builder(applicationContext, "payments")
             .setSmallIcon(R.drawable.notify)
             .setContentTitle(if (confirmed) "Payment received" else "Payment on its way")
-            .apply { if (!(applicationContext as GarnerApp).repo.hidden) setContentText("${xsl(grains.toULong())} XSL") }
+            .apply {
+                val repo = (applicationContext as GarnerApp).repo
+                if (!repo.hidden) setContentText("${repo.unit.format(grains.toULong())} ${repo.unit.label}")
+            }
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(PendingIntent.getActivity(applicationContext, 0, open, PendingIntent.FLAG_IMMUTABLE))
             .setAutoCancel(true)

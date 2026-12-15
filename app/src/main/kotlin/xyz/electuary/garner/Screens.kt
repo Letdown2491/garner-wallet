@@ -74,7 +74,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
-import java.math.BigDecimal
 import java.text.NumberFormat
 import kotlin.math.abs
 import kotlinx.coroutines.launch
@@ -83,19 +82,8 @@ import xyz.electuary.Network
 import xyz.electuary.SendAmount
 import xyz.electuary.newWalletBirthday
 
-/** Grains as XSL, such as "1.5". */
-fun xsl(grains: ULong): String {
-    val plain = BigDecimal(grains.toString()).movePointLeft(8).stripTrailingZeros().toPlainString()
-    return if (plain == "0E-8") "0" else plain
-}
-
-/** XSL as grains, or null if it isn't an amount. */
-fun grains(xsl: String): ULong? =
-    runCatching { BigDecimal(xsl.trim().replace(',', '.')).movePointRight(8).longValueExact() }
-        .getOrNull()?.takeIf { it > 0 }?.toULong()
-
 /** An amount, or a mask that's the same for every amount, so it doesn't give away the size. */
-private fun amount(grains: ULong, hidden: Boolean) = if (hidden) "**.****" else xsl(grains)
+private fun amount(grains: ULong, hidden: Boolean, unit: Denomination) = if (hidden) "**.****" else unit.format(grains)
 
 private fun count(n: ULong): String = NumberFormat.getIntegerInstance().format(n.toLong())
 
@@ -222,6 +210,7 @@ private fun Home(model: AppModel, view: WalletView, activity: FragmentActivity) 
 @Composable
 private fun HomeList(model: AppModel, view: WalletView, activity: FragmentActivity) {
     val hidden = model.hidden
+    val unit = model.unit
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(24.dp, 8.dp, 24.dp, 24.dp),
@@ -230,21 +219,24 @@ private fun HomeList(model: AppModel, view: WalletView, activity: FragmentActivi
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Image(painterResource(R.drawable.mark), null, Modifier.size(26.dp))
                 Text(stringResource(R.string.app_name), Modifier.weight(1f).padding(start = 10.dp), style = Type.title.copy(fontSize = 19.sp))
+                IconButton({ model.hide(!hidden) }, Modifier.offset(x = 12.dp)) {
+                    Icon(painterResource(if (hidden) R.drawable.eye_off else R.drawable.eye), if (hidden) "Show amounts" else "Hide amounts", tint = Color.Unspecified)
+                }
                 IconButton({ model.show(Screen.SETTINGS) }, Modifier.offset(x = 12.dp)) {
                     Icon(painterResource(R.drawable.settings), "Settings", tint = Color.Unspecified)
                 }
             }
             Spacer(Modifier.height(32.dp))
             Box(
-                Modifier.clickable(onClickLabel = if (hidden) "Show amounts" else "Hide amounts") { model.hide(!hidden) },
-            ) { BigAmount(view.balance.spendable, hidden) }
+                Modifier.clickable(onClickLabel = "Show as ${unit.other.label}") { model.switchUnit() },
+            ) { BigAmount(view.balance.spendable, unit, hidden) }
             val b = view.balance
             if (b.incoming > 0uL) {
                 // Change from the wallet's own payments comes back this way too.
                 val why = if (b.outgoing > 0uL) "once your payment is in a block" else "on its way in"
-                Text("+${amount(b.incoming, hidden)} $why", style = Type.small, color = Palette.gold)
+                Text("+${amount(b.incoming, hidden, unit)} $why", style = Type.small, color = Palette.gold)
             }
-            if (b.immature > 0uL) Text("${amount(b.immature, hidden)} mined, not ready to spend", style = Type.small, color = Palette.soft)
+            if (b.immature > 0uL) Text("${amount(b.immature, hidden, unit)} mined, not ready to spend", style = Type.small, color = Palette.soft)
             Spacer(Modifier.height(24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Action("Receive", Modifier.weight(1f), Look.LINE) { model.show(Screen.RECEIVE) }
@@ -281,7 +273,7 @@ private fun HomeList(model: AppModel, view: WalletView, activity: FragmentActivi
         }
         items(view.history, key = { it.txid }) { entry ->
             HorizontalDivider(color = Palette.rule)
-            Entry(entry, hidden) { model.showPayment(entry.txid) }
+            Entry(entry, hidden, unit) { model.showPayment(entry.txid) }
             if (entry.txid in view.unsure) {
                 Action("Send again", Modifier.padding(bottom = 12.dp), Look.QUIET, !model.busy) { model.sendAgain(entry.txid) }
             }
@@ -290,12 +282,12 @@ private fun HomeList(model: AppModel, view: WalletView, activity: FragmentActivi
 }
 
 @Composable
-private fun BigAmount(grains: ULong, hidden: Boolean = false) {
-    val text = amount(grains, hidden)
+private fun BigAmount(grains: ULong, unit: Denomination, hidden: Boolean = false) {
+    val text = amount(grains, hidden, unit)
     Text(
         buildAnnotatedString {
             append(text)
-            withStyle(SpanStyle(Palette.muted, 20.sp, letterSpacing = (-0.02).em)) { append(" XSL") }
+            withStyle(SpanStyle(Palette.muted, 20.sp, letterSpacing = (-0.02).em)) { append(" ${unit.label}") }
         },
         // Long amounts get smaller, so they stay on one line.
         style = Type.amount.copy(fontSize = if (text.length > 12) 28.sp else if (text.length > 9) 34.sp else 44.sp),
@@ -340,7 +332,7 @@ private fun Chain(view: WalletView, onClick: () -> Unit) {
 private const val BLOCKS = 24
 
 @Composable
-private fun Entry(entry: HistoryEntry, hidden: Boolean, onClick: () -> Unit) =
+private fun Entry(entry: HistoryEntry, hidden: Boolean, unit: Denomination, onClick: () -> Unit) =
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Show details", onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         val waiting = entry.height == null
         Column(Modifier.weight(1f)) {
@@ -355,7 +347,7 @@ private fun Entry(entry: HistoryEntry, hidden: Boolean, onClick: () -> Unit) =
             Text(detail, style = Type.small, color = if (waiting) Palette.gold else Palette.muted)
         }
         val sign = if (entry.net < 0) "-" else "+"
-        Text(sign + amount(abs(entry.net).toULong(), hidden), style = Type.data, color = if (waiting) Palette.gold else Palette.ink)
+        Text(sign + amount(abs(entry.net).toULong(), hidden, unit), style = Type.data, color = if (waiting) Palette.gold else Palette.ink)
     }
 
 private fun kind(entry: HistoryEntry) = when {
@@ -394,19 +386,20 @@ private fun PaymentDetails(model: AppModel, view: WalletView, activity: Fragment
         }
     }) {
         val sent = if (entry.net < 0) entry.paid.fold(0uL) { sum, p -> sum + p.amount } else 0uL
-        BigAmount(if (sent > 0uL) sent else abs(entry.net).toULong())
+        val unit = model.unit
+        BigAmount(if (sent > 0uL) sent else abs(entry.net).toULong(), unit)
         if (entry.paid.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (entry.net < 0) "To" else "To your address", style = Type.small, color = Palette.soft)
             for (paid in entry.paid) {
                 SelectionContainer { Text(paid.address, style = Type.data) }
-                if (entry.paid.size > 1) Text("${xsl(paid.amount)} XSL", style = Type.small, color = Palette.soft)
+                if (entry.paid.size > 1) Text("${unit.format(paid.amount)} ${unit.label}", style = Type.small, color = Palette.soft)
             }
         }
         Column {
             val fee = entry.fee
             if (entry.net < 0 && fee != null) {
-                Line("Fee", xsl(fee))
-                if (sent > 0uL) Line("Total", xsl(sent + fee), strong = true)
+                Line("Fee", unit.format(fee))
+                if (sent > 0uL) Line("Total", unit.format(sent + fee), strong = true)
             }
             if (height == null) {
                 Line("Status", "Waiting for a block")
@@ -443,9 +436,10 @@ private fun Bump(model: AppModel, back: () -> Unit) {
     }) {
         Text("Miners pick the payments that pay them most. A higher fee gets yours into a block sooner. The person you’re paying still gets the same amount.", color = Palette.soft)
         Column {
-            Line("Fee now", xsl(details.oldFee))
-            Line("New fee", xsl(details.fee), strong = true)
-            Line("Extra cost", xsl(details.fee - details.oldFee))
+            val unit = model.unit
+            Line("Fee now", unit.format(details.oldFee))
+            Line("New fee", unit.format(details.fee), strong = true)
+            Line("Extra cost", unit.format(details.fee - details.oldFee))
         }
     }
 }
@@ -515,7 +509,8 @@ private fun PasteOrScan(onPaste: (String) -> Unit, onScan: () -> Unit) {
 
 @Composable
 private fun Send(model: AppModel, view: WalletView, activity: FragmentActivity, back: () -> Unit) {
-    val sending = if (model.all) SendAmount.All else grains(model.amount)?.let { SendAmount.Exact(it) }
+    val unit = model.unit
+    val sending = if (model.all) SendAmount.All else unit.parse(model.amount)?.let { SendAmount.Exact(it) }
     Page("Send", back, {
         Message(model.message)
         Action(if (model.busy) "Preparing" else "Review", enabled = model.to.isNotBlank() && sending != null && !model.busy) {
@@ -529,9 +524,11 @@ private fun Send(model: AppModel, view: WalletView, activity: FragmentActivity, 
         model.fromLink?.let { FromLink(it) }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val shown = if (model.all) "Everything" else model.amount
-            Field("Amount in XSL", shown, { model.amount = it }, "0", enabled = !model.all, keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${amount(view.balance.spendable, model.hidden)} to spend", Modifier.weight(1f), style = Type.small, color = Palette.muted)
+            val keys = if (unit == Denomination.GRAINS) KeyboardType.Number else KeyboardType.Decimal
+            Field("Amount in ${unit.label}", shown, { model.amount = it }, "0", enabled = !model.all, keyboard = KeyboardOptions(keyboardType = keys))
+            Text("${amount(view.balance.spendable, model.hidden, unit)} to spend", style = Type.small, color = Palette.muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action("Show as ${unit.other.label}", Modifier, Look.QUIET, !model.all) { model.switchUnit() }
                 Action(if (model.all) "Type an amount" else "Send all", Modifier, Look.QUIET) { model.all = !model.all }
             }
         }
@@ -581,16 +578,17 @@ private fun Review(model: AppModel, view: WalletView, back: () -> Unit) {
         Action(if (model.busy) "Sending" else "Send it", enabled = !model.busy) { model.send() }
         Action("Cancel", look = Look.QUIET, enabled = !model.busy) { model.show(Screen.HOME) }
     }) {
-        BigAmount(details.amount)
+        val unit = model.unit
+        BigAmount(details.amount, unit)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("To", style = Type.small, color = Palette.soft)
             Text(details.address, style = Type.data)
         }
         Column {
             val total = details.amount + details.fee
-            Line("Fee", xsl(details.fee))
-            Line("Total", xsl(total), strong = true)
-            if (!model.hidden && view.balance.spendable >= total) Line("Left over", xsl(view.balance.spendable - total))
+            Line("Fee", unit.format(details.fee))
+            Line("Total", unit.format(total), strong = true)
+            if (!model.hidden && view.balance.spendable >= total) Line("Left over", unit.format(view.balance.spendable - total))
         }
         Text("Signed, but not sent yet. Once it’s in a block, nobody can undo it.", color = Palette.soft)
     }

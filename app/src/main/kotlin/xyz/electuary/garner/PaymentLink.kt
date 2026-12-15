@@ -11,8 +11,15 @@ class BadLink(reason: String) : Exception(reason)
  * A request to pay an address, from a `scruple:` link (the draft payment URI SIP) or a
  * `payto://scruple/` one (RFC 8905, which Nostr apps such as Satori use). [label] and [message]
  * come from whoever made the link, so they are only ever shown as the link's own words.
+ * [legacy] marks an address in the old hex form, which says nothing about its network.
  */
-data class PaymentLink(val address: String, val grains: ULong?, val label: String?, val message: String?) {
+data class PaymentLink(
+    val address: String,
+    val grains: ULong?,
+    val label: String?,
+    val message: String?,
+    val legacy: Boolean = false,
+) {
     companion object {
         /** The link in [text], or null if it isn't a link at all, such as a bare address. */
         fun parse(text: String): PaymentLink? {
@@ -31,7 +38,10 @@ data class PaymentLink(val address: String, val grains: ULong?, val label: Strin
             }
             val address = decode(target.substringBefore('?'))
             if (address.isEmpty()) throw BadLink("This link has no address in it.")
-            if (':' in address) throw BadLink("This link uses an old kind of address. Ask for a new one.")
+            // The SIP keeps old hex addresses out of scruple: links. Nostr apps such as Satori still
+            // publish them as payment targets, so payto links may carry one.
+            val legacy = payto && LEGACY.matches(address)
+            if (':' in address && !legacy) throw BadLink("This link uses an old kind of address. Ask for a new one.")
 
             val fields = fields(target.substringAfter('?', ""))
             val label = fields[if (payto) "receiver-name" else "label"]
@@ -40,10 +50,12 @@ data class PaymentLink(val address: String, val grains: ULong?, val label: Strin
                 fields["amount"]?.let { amount(it, payto) },
                 label?.let { clean(it, 80) },
                 fields["message"]?.let { clean(it, 120) },
+                legacy,
             )
         }
 
         private val KEY = Regex("[A-Za-z0-9-]+")
+        private val LEGACY = Regex("xsl[12]:[0-9a-fA-F]{64}")
         private val KNOWN = setOf("amount", "label", "message", "receiver-name")
 
         /** The fields after `?`, decoded. Repeats and unknown required fields make the link unusable. */

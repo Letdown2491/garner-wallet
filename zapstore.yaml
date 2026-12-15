@@ -29,6 +29,10 @@ license: MIT
 website: https://electuary.xyz
 tags: [wallet, scruple, xsl, cryptocurrency, privacy]
 
+images:
+  - ./docs/screenshots/garner-1-home.png
+  - ./docs/screenshots/garner-2-payment.png
+  - ./docs/screenshots/garner-3-settings.png
 release_notes: ./CHANGELOG.md
 
 metadata_sources: [github]

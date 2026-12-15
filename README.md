@@ -2,17 +2,23 @@
 
 Garner is a small Android wallet for [Scruple](https://scruple.money) that never tells servers which addresses are yours. It's built on [Electuary](https://github.com/Letdown2491/electuary), and shows how to use Electuary's Kotlin library in an app. It makes or restores a wallet, syncs, shows the balance and payments, sends and receives, and lets people choose their servers. Nobody has independently audited it, so don't keep real savings in it.
 
+<p>
+  <img src="docs/screenshots/garner-1-home.png" alt="Garner's home screen, with the balance, the last 24 blocks and recent payments" width="250">
+  <img src="docs/screenshots/garner-2-payment.png" alt="The details of a payment Garner sent" width="250">
+  <img src="docs/screenshots/garner-3-settings.png" alt="Garner's settings" width="250">
+</p>
+
 ## Install it
 
 Garner needs Android 8.0 or newer and a phone with a 64-bit ARM processor.
 
-1. Download the APK from the [latest release](https://github.com/Letdown2491/garner-wallet/releases/latest) on your phone and open it. Android will ask you to allow installing from your browser or file manager.
+<a href="https://zapstore.dev/apps/xyz.electuary.garner"><img src="https://zapstore.dev/public/get-it-on-zapstore.svg" alt="Get it on Zapstore" height="60"></a>
+
+1. Install Garner from [Zapstore](https://zapstore.dev/apps/xyz.electuary.garner), which also keeps it up to date. Or download the APK from the [latest release](https://github.com/Letdown2491/garner-wallet/releases/latest) on your phone and open it. Android will ask you to allow installing from your browser or file manager.
 2. Make a wallet, or restore one with the same 24 words you use in Scruple's own wallets.
 3. Write down your recovery phrase and keep it somewhere safe, because nothing else can bring a wallet back.
 
 To check that the APK is genuine, run `apksigner verify --print-certs` on it. The signing certificate's SHA-256 should be `257c2c170e86a94312f2fd95c5d4960072eab7a8b84a562082b9c2a24dfadb86`.
-
-GitHub is the only place to download Garner for now. A Zapstore release may come in the future.
 
 ## What to copy
 

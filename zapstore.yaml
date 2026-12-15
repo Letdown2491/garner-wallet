@@ -18,7 +18,7 @@ description: |
   - Pay and get paid with QR codes, choose a fee, and raise it later if a payment is stuck.
   - Open `scruple:` payment links, and the "Open in wallet" buttons in Nostr apps. A link only fills in the payment, and you still check it and confirm.
   - Get a notification when a payment arrives. Garner checks every six hours while it's closed, and you can turn that off.
-  - Choose your own servers, and tap the balance to hide it.
+  - Show amounts in XSL or grains, hide them with one tap, and choose your own servers.
 
   **Private and locked away**
 

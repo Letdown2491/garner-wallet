@@ -90,4 +90,13 @@ class PaymentLinkTest {
         assertEquals("abcd…", PaymentLink.clean("abcdefgh", 5))
         assertNull(PaymentLink.clean("​‮\u0007", 80))
     }
+
+    @Test
+    fun `tells links from other text`() {
+        assert(PaymentLink.isLink("scruple:xsl1pexample"))
+        assert(PaymentLink.isLink("  PAYTO://SCRUPLE/xsl1pexample"))
+        assert(PaymentLink.isLink("scruple:"))
+        assert(!PaymentLink.isLink("xsl1pexample"))
+        assert(!PaymentLink.isLink("https://example.com/scruple:xsl1p"))
+    }
 }

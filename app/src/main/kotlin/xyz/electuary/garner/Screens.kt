@@ -83,7 +83,7 @@ import xyz.electuary.SendAmount
 import xyz.electuary.newWalletBirthday
 
 /** An amount, or a mask that's the same for every amount, so it doesn't give away the size. */
-private fun amount(grains: ULong, hidden: Boolean, unit: Denomination) = if (hidden) "**.****" else unit.format(grains)
+private fun amount(grains: ULong, hidden: Boolean, unit: Denomination) = if (hidden) unit.mask else unit.format(grains)
 
 private fun count(n: ULong): String = NumberFormat.getIntegerInstance().format(n.toLong())
 
@@ -290,7 +290,7 @@ private fun BigAmount(grains: ULong, unit: Denomination, hidden: Boolean = false
             withStyle(SpanStyle(Palette.muted, 20.sp, letterSpacing = (-0.02).em)) { append(" ${unit.label}") }
         },
         // Long amounts get smaller, so they stay on one line.
-        style = Type.amount.copy(fontSize = if (text.length > 12) 28.sp else if (text.length > 9) 34.sp else 44.sp),
+        style = Type.amount.copy(fontSize = if (text.length > 16) 22.sp else if (text.length > 12) 28.sp else if (text.length > 9) 34.sp else 44.sp),
         maxLines = 1,
     )
 }
@@ -510,7 +510,10 @@ private fun PasteOrScan(onPaste: (String) -> Unit, onScan: () -> Unit) {
 @Composable
 private fun Send(model: AppModel, view: WalletView, activity: FragmentActivity, back: () -> Unit) {
     val unit = model.unit
-    val sending = if (model.all) SendAmount.All else unit.parse(model.amount)?.let { SendAmount.Exact(it) }
+    val typed = if (model.all) null else unit.parse(model.amount)
+    // Nodes won't pass on a smaller payment, so it's caught here rather than after the fingerprint.
+    val tooSmall = typed != null && typed < SMALLEST_PAYMENT
+    val sending = if (model.all) SendAmount.All else typed?.takeUnless { tooSmall }?.let { SendAmount.Exact(it) }
     Page("Send", back, {
         Message(model.message)
         Action(if (model.busy) "Preparing" else "Review", enabled = model.to.isNotBlank() && sending != null && !model.busy) {
@@ -526,6 +529,9 @@ private fun Send(model: AppModel, view: WalletView, activity: FragmentActivity, 
             val shown = if (model.all) "Everything" else model.amount
             val keys = if (unit == Denomination.GRAINS) KeyboardType.Number else KeyboardType.Decimal
             Field("Amount in ${unit.label}", shown, { model.amount = it }, "0", enabled = !model.all, keyboard = KeyboardOptions(keyboardType = keys))
+            if (tooSmall) {
+                Text("The smallest payment is ${unit.format(SMALLEST_PAYMENT)} ${unit.label}.", style = Type.small, color = Palette.gold)
+            }
             Text("${amount(view.balance.spendable, model.hidden, unit)} to spend", style = Type.small, color = Palette.muted)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Action("Show as ${unit.other.label}", Modifier, Look.QUIET, !model.all) { model.switchUnit() }

@@ -21,11 +21,17 @@ data class PaymentLink(
     val legacy: Boolean = false,
 ) {
     companion object {
+        /** Whether [text] is a link Garner reads, good or bad, rather than a bare address or anything else. */
+        fun isLink(text: String): Boolean {
+            val link = text.trim()
+            return link.startsWith("payto:", ignoreCase = true) || link.startsWith("scruple:", ignoreCase = true)
+        }
+
         /** The link in [text], or null if it isn't a link at all, such as a bare address. */
         fun parse(text: String): PaymentLink? {
+            if (!isLink(text)) return null
             val link = text.trim()
             val payto = link.startsWith("payto:", ignoreCase = true)
-            if (!payto && !link.startsWith("scruple:", ignoreCase = true)) return null
             if (link.length > 2048) throw BadLink("This link is too long to be a payment.")
 
             val rest = link.substringBefore('#').substringAfter(':')

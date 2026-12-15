@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -27,7 +28,10 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <!-- Android matches these exactly, and QR codes often put links in capitals, so the
+                     capitals are meant, whatever lint says. -->
                 <data android:scheme="scruple" />
+                <data android:scheme="SCRUPLE" tools:ignore="AppLinkUrlError" />
             </intent-filter>
             <!-- Kept apart from the one above, which would otherwise need this host too. -->
             <intent-filter>
@@ -35,6 +39,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="payto" android:host="scruple" />
+                <data android:scheme="PAYTO" android:host="SCRUPLE" tools:ignore="AppLinkUrlError" />
             </intent-filter>
         </activity>
     </application>

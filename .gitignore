@@ -2,3 +2,6 @@ build/
 /.gradle/
 /.kotlin/
 /local.properties
+
+# zsp reads the Zapstore signing key from here. Never commit it.
+.env

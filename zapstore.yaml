@@ -1,0 +1,34 @@
+# Zapstore listing, read by zsp (https://github.com/zapstore/zsp).
+# `zsp publish` takes the signed APK from the newest GitHub release. The
+# signing key comes from SIGN_WITH in .env, which is never committed.
+
+repository: https://github.com/Letdown2491/garner-wallet
+# Releases are tagged v0.2, v0.2.1 and so on, and carry one APK beside SHA256SUMS.
+release_filter: '^v[0-9]+\.[0-9]+(\.[0-9]+)?$'
+match: '^garner-wallet-v[0-9.]+\.apk$'
+
+name: Garner Wallet
+summary: A private Scruple wallet that never tells servers which addresses are yours
+description: |
+  Garner is a small wallet for Scruple (XSL). Your phone works out which payments are yours, so the servers it talks to never learn your addresses.
+
+  **What you can do**
+
+  - Make a new wallet, or restore one with the same 24 words you use in Scruple's own wallets.
+  - Pay and get paid with QR codes, choose a fee, and raise it later if a payment is stuck.
+  - Open `scruple:` payment links, and the "Open in wallet" buttons in Nostr apps. A link only fills in the payment, and you still check it and confirm.
+  - Get a notification when a payment arrives. Garner checks every six hours while it's closed, and you can turn that off.
+  - Choose your own servers, and tap the balance to hide it.
+
+  **Private and locked away**
+
+  Your recovery phrase is encrypted with a key from your phone's secure hardware, and needs your fingerprint or screen lock. Servers see your internet address and the payments you send through them, but never which addresses are yours.
+
+  Garner is built on Electuary, an open-source Scruple wallet library. Nobody has independently audited either yet, so keep amounts small. Needs Android 8.0 or later on a 64-bit ARM phone. Free and open source under the MIT license.
+license: MIT
+website: https://electuary.xyz
+tags: [wallet, scruple, xsl, cryptocurrency, privacy]
+
+release_notes: ./CHANGELOG.md
+
+metadata_sources: [github]

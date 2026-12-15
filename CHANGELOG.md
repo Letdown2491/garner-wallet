@@ -6,16 +6,17 @@ Every release of Garner Wallet, newest first. The format follows [Keep a Changel
 
 ### Added
 
-- **Amounts in grains.** Tap the balance, or "Show as grains" on Send, to see and type every amount in grains instead of XSL. One XSL is 100,000,000 grains. Garner remembers your choice.
+- **Amounts in grains.** Tap the balance, or "Show as grains" on Send, to see and type every amount in grains instead of XSL. One XSL is 100,000,000 grains. Garner remembers your choice, converts an amount you've already typed, and reads grains written the way your phone shows them.
 - **A button to hide amounts.** The eye next to Settings hides and shows every amount. Tapping the balance used to do this, and now switches between XSL and grains.
 
 ### Fixed
 
 - **Nostr payment buttons with older addresses.** Satori and other Nostr apps often publish a Scruple address in its older form, because Scruple's own wallets still hand it out. Garner turned these links away; it now opens them on a mainnet wallet and shows the address in its usual form.
-- **Payments below the minimum.** Scruple's nodes won't pass on a payment smaller than 5,000 grains (0.00005 XSL). Send now says so as you type, rather than after your fingerprint.
+- **Payments below the minimum.** Scruple's nodes won't pass on a payment smaller than 5,000 grains (0.00005 XSL). Send now says so as you type, or when you choose "Send all" with less than that, rather than after your fingerprint.
+- **"1,000" XSL is no longer read as 1 XSL.** A comma counts as a decimal point only where your phone's language uses one, and elsewhere the amount is refused, since it probably meant a thousand.
 - **Links in capital letters.** QR codes often put links in capitals, such as `SCRUPLE:XSL1P…`, and Android didn't open Garner for them.
 - **Only links from other apps.** Another app could open Garner with any text and have it appear in the To field as if you had typed it. Garner now ignores anything from another app that isn't a payment link.
-- **Switching units keeps amounts honest.** An amount that can't be read is cleared when you switch, so "1.5" refused as grains can't become 1.5 XSL. Grains can be typed with the thousands separator your phone shows.
+- **Impossible amounts in links.** A link asking for more than any wallet can pay is turned away with a reason, rather than filling in an amount that can't be reviewed.
 
 ## [0.2.1] - 2026-12-15
 

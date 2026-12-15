@@ -20,6 +20,7 @@ GitHub is the only place to download Garner for now. A Zapstore release may come
 - **`PhraseVault.kt`** encrypts the recovery phrase with a key from the phone's secure hardware, which only works just after the owner unlocks it.
 - **`Background.kt`** looks for payments every six hours with the wallet locked, and follows a server's live stream while the app is open.
 - **`Scanner.kt`** reads QR codes with the camera.
+- **`PaymentLink.kt`** reads `scruple:` and `payto://scruple/` payment links, from other apps, QR codes or the clipboard. Opening one only fills in a payment for the owner to check.
 - **`MainActivity.kt`, `Screens.kt` and `Theme.kt`** are the interface, in Jetpack Compose.
 
 The wallet opens locked. The app asks for a fingerprint or screen lock only to store the phrase, sign a payment or look for more addresses, and the keys leave memory straight afterwards.

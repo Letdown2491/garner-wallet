@@ -2,6 +2,7 @@ package xyz.electuary.garner
 
 import android.Manifest
 import android.app.Application
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -83,6 +84,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var all by mutableStateOf(false)
     var fee by mutableStateOf(Fee.NORMAL)
 
+    /** The link that filled in the payment, for what it says about it. */
+    var fromLink by mutableStateOf<PaymentLink?>(null)
+        private set
+
+    /** A payment link that came in at a bad moment, kept until the wallet is ready for it. */
+    var waiting by mutableStateOf<String?>(null)
+        private set
+
     var servers by mutableStateOf(emptyMap<String, ServerState>())
         private set
     var listed by mutableStateOf(emptyList<Listed>())
@@ -105,6 +114,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             amount = ""
             all = false
             fee = Fee.NORMAL
+            fromLink = null
         }
         if (next == Screen.SERVERS) checkServers()
         if (next == Screen.ADD_SERVER && screen == Screen.SERVERS) {
@@ -172,9 +182,64 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun scannedAddress(text: String) {
-        to = text.trim()
+    fun typeAddress(text: String) {
+        to = text.filterNot(Char::isWhitespace)
+        fromLink = null
+    }
+
+    /** Fill in Send from a pasted or scanned code, which may be an address or a payment link. */
+    fun entered(text: String) {
+        val link = try {
+            PaymentLink.parse(text)
+        } catch (e: BadLink) {
+            show(Screen.SEND)
+            message = e.message
+            return
+        }
         show(Screen.SEND)
+        if (link == null) {
+            typeAddress(text)
+            return
+        }
+        // Only fills in the payment. Nothing is signed or sent until the owner reviews it.
+        val address = try {
+            checkAddress(link.address, repo.network).address
+        } catch (e: WalletException) {
+            val other = networkOf(link.address)
+            message = if (other != null && other != repo.network) {
+                "This link is for a ${other.name.lowercase()} wallet, and this one is on ${repo.network.name.lowercase()}."
+            } else {
+                "The address in this link isn’t valid."
+            }
+            return
+        }
+        to = address
+        amount = link.grains?.let(::xsl) ?: ""
+        all = false
+        fromLink = link
+    }
+
+    /** A link another app opened. It waits if a wallet is being made or a payment is being checked. */
+    fun opened(link: String) {
+        val later = busy || repo.view.value == null ||
+            screen in setOf(Screen.NEW_PHRASE, Screen.RESTORE, Screen.REVIEW, Screen.BUMP)
+        if (later) waiting = link else fresh(link)
+    }
+
+    fun openWaiting() {
+        val link = waiting ?: return
+        waiting = null
+        fresh(link)
+    }
+
+    /** A link from another app starts from an empty payment, so a bad one leaves nothing filled in. */
+    private fun fresh(link: String) {
+        show(Screen.HOME)
+        entered(link)
+    }
+
+    fun dropWaiting() {
+        waiting = null
     }
 
     fun review(activity: FragmentActivity, amount: SendAmount) = act {
@@ -331,12 +396,34 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
+/** The network an address is for, from its prefix, or null if it has none. */
+private fun networkOf(address: String): Network? = address.lowercase().let {
+    when {
+        it.startsWith("xsl1") -> Network.MAINNET
+        it.startsWith("txsl1") -> Network.TESTNET
+        it.startsWith("dxsl1") -> Network.DEVNET
+        else -> null
+    }
+}
+
 class MainActivity : FragmentActivity() {
     private val model by viewModels<AppModel>()
 
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) model.leave()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        open(intent)
+    }
+
+    /** A scruple: or payto://scruple/ link, which fills in a payment to check. */
+    private fun open(intent: Intent) {
+        // Reopening Garner from recent apps hands back the old link, which was dealt with already.
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(model::opened)
     }
 
     private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -349,6 +436,8 @@ class MainActivity : FragmentActivity() {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         }
         setContent { ExampleTheme { App(model, this) } }
+        // After a rotation the link has been dealt with already.
+        if (savedInstanceState == null) open(intent)
 
         // While the app is on screen: catch up, then follow along.
         val repo = model.repo

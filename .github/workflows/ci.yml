@@ -42,4 +42,4 @@ jobs:
       # The release build runs R8, which breaks the app if a keep rule is wrong.
       - name: Check and build
         working-directory: garner-wallet
-        run: ./gradlew --no-daemon lintDebug assembleDebug assembleRelease
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease

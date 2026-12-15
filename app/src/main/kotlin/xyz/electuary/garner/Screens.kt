@@ -115,7 +115,7 @@ fun App(model: AppModel, activity: FragmentActivity) {
         else -> when (model.screen) {
             Screen.RECEIVE -> Receive(view, back)
             Screen.SEND -> Send(model, view, activity, back)
-            Screen.SCAN_ADDRESS -> Scanner(back, model::scannedAddress)
+            Screen.SCAN_ADDRESS -> Scanner(back, model::entered)
             Screen.REVIEW -> Review(model, view, back)
             Screen.PAYMENT -> PaymentDetails(model, view, activity, back)
             Screen.BUMP -> Bump(model, back)
@@ -142,6 +142,7 @@ private fun Welcome(model: AppModel) = Page(null, actions = {
         style = Type.amount.copy(fontSize = 38.sp, lineHeight = 39.sp),
     )
     Text("Your phone works out which payments are yours. Servers never learn your addresses.", color = Palette.soft)
+    if (model.waiting != null) Text("Make or restore a wallet first. The payment link you opened will be waiting.", color = Palette.gold)
 }
 
 /** In test builds, a switch to the devnet on a connected computer. */
@@ -254,6 +255,13 @@ private fun HomeList(model: AppModel, view: WalletView, activity: FragmentActivi
             Spacer(Modifier.height(12.dp))
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Message(model.message, Palette.gold)
+                if (model.waiting != null) {
+                    Text("You opened a payment link.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Action("Fill it in", Modifier.weight(1f), Look.QUIET, !model.busy) { model.openWaiting() }
+                        Action("Ignore it", Modifier.weight(1f), Look.QUIET) { model.dropWaiting() }
+                    }
+                }
                 if (view.problem != null && view.syncing == null) {
                     Message(view.problem)
                     Action("Try again", look = Look.QUIET) { model.repo.startSync() }
@@ -515,9 +523,10 @@ private fun Send(model: AppModel, view: WalletView, activity: FragmentActivity, 
         }
     }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field("To", model.to, { to -> model.to = to.filterNot(Char::isWhitespace) }, "Scruple address", lines = 2, keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii))
-            PasteOrScan({ model.to = it }) { model.show(Screen.SCAN_ADDRESS) }
+            Field("To", model.to, model::typeAddress, "Scruple address", lines = 2, keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii))
+            PasteOrScan(model::entered) { model.show(Screen.SCAN_ADDRESS) }
         }
+        model.fromLink?.let { FromLink(it) }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val shown = if (model.all) "Everything" else model.amount
             Field("Amount in XSL", shown, { model.amount = it }, "0", enabled = !model.all, keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -534,6 +543,17 @@ private fun Send(model: AppModel, view: WalletView, activity: FragmentActivity, 
                 FeeChoice(model, Fee.PRIORITY, "Priority", "when busy")
             }
         }
+    }
+}
+
+/** What a payment link said, marked as its own words: anyone can make a link that says "Corner Café". */
+@Composable
+private fun FromLink(link: PaymentLink) {
+    if (link.label == null && link.message == null) return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("From the link, not checked", style = Type.small, color = Palette.soft)
+        link.label?.let { Text(it) }
+        link.message?.let { Text(it, color = Palette.soft) }
     }
 }
 

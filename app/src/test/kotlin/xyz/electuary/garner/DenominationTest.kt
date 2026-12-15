@@ -38,6 +38,27 @@ class DenominationTest {
         assertNull(Denomination.GRAINS.parse(""))
         assertNull(Denomination.GRAINS.parse("9223372036854775808"))
         assertNull(Denomination.XSL.parse("0.000000001"))
+        assertNull(Denomination.GRAINS.parse("1,5"))
+        assertNull(Denomination.GRAINS.parse("1,2500"))
+        assertNull(Denomination.GRAINS.parse("1,250 000"))
+        assertNull(Denomination.GRAINS.parse("1.500"))
+    }
+
+    @Test
+    fun `reads grains as the phone groups them`() {
+        Locale.setDefault(Locale.GERMANY)
+        assertEquals("150.000.000", Denomination.GRAINS.format(150_000_000uL))
+        assertEquals(150_000_000uL, Denomination.GRAINS.parse(Denomination.GRAINS.format(150_000_000uL)))
+        assertEquals(1_500uL, Denomination.GRAINS.parse("1.500"))
+        assertNull(Denomination.GRAINS.parse("1.5"))
+        Locale.setDefault(Locale.FRANCE)
+        assertEquals(150_000_000uL, Denomination.GRAINS.parse(Denomination.GRAINS.format(150_000_000uL)))
+    }
+
+    @Test
+    fun `knows the smallest payment`() {
+        assertEquals("0.00005", Denomination.XSL.format(SMALLEST_PAYMENT))
+        assertEquals("5,000", Denomination.GRAINS.format(SMALLEST_PAYMENT))
     }
 
     @Test

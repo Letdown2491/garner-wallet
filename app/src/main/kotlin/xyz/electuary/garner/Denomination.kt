@@ -2,7 +2,11 @@ package xyz.electuary.garner
 
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
+
+/** Scruple's nodes won't relay a payment smaller than this (DUST_FLOOR in Scruple's params.rs). */
+const val SMALLEST_PAYMENT = 5_000uL
 
 /** Grains as XSL, such as "1.5". */
 fun xsl(grains: ULong): String {
@@ -16,9 +20,9 @@ fun grains(xsl: String): ULong? =
         .getOrNull()?.takeIf { it > 0 }?.toULong()
 
 /** What amounts are shown and typed in. One XSL is 100,000,000 grains, and the wallet counts in grains. */
-enum class Denomination(val label: String) {
-    XSL("XSL"),
-    GRAINS("grains");
+enum class Denomination(val label: String, val mask: String) {
+    XSL("XSL", "**.****"),
+    GRAINS("grains", "***,***");
 
     val other: Denomination
         get() = if (this == XSL) GRAINS else XSL
@@ -35,13 +39,23 @@ enum class Denomination(val label: String) {
     /** Typed text as grains, or null if it isn't an amount. Grains are whole, so "1.5" isn't one. */
     fun parse(text: String): ULong? = when (this) {
         XSL -> grains(text)
-        GRAINS -> text.trim().filterNot { it in SEPARATORS }
-            .takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }
-            ?.toULongOrNull()?.takeIf { it > 0uL && it <= Long.MAX_VALUE.toULong() }
+        GRAINS -> wholeGrains(text.trim())?.toULongOrNull()?.takeIf { it > 0uL && it <= Long.MAX_VALUE.toULong() }
     }
 
     private companion object {
-        /** Ways people group thousands. A full stop isn't one, since it means a fraction to most. */
-        const val SEPARATORS = ", _'  "
+        /** Ways people group thousands. A full stop only counts where the phone's language groups with one. */
+        const val SEPARATORS = ", _'\u00A0\u202F"
+
+        /**
+         * The digits of [text], which may group thousands as this phone shows them. Groups must be
+         * whole, so "1,5" and "1.5" aren't misread as fifteen grains.
+         */
+        fun wholeGrains(text: String): String? {
+            if (text.isNotEmpty() && text.all { it in '0'..'9' }) return text
+            val sep = text.firstOrNull { it !in '0'..'9' } ?: return null
+            if (sep !in SEPARATORS && sep != DecimalFormatSymbols.getInstance().groupingSeparator) return null
+            val groups = Regex("""\d{1,3}(${Regex.escape(sep.toString())}\d{3})+""")
+            return if (groups.matches(text)) text.filter { it in '0'..'9' } else null
+        }
     }
 }

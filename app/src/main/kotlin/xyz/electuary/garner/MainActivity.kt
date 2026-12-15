@@ -203,6 +203,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             typeAddress(text)
             return
         }
+        if ((link.grains ?: 0uL) > Long.MAX_VALUE.toULong()) {
+            message = "The amount in this link is more than any wallet can pay."
+            return
+        }
         if (link.legacy && repo.network != Network.MAINNET) {
             message = "This link uses an old kind of address, which Garner only accepts on mainnet."
             return
@@ -228,6 +232,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** A link another app opened. It waits if a wallet is being made or a payment is being checked. */
     fun opened(link: String) {
+        // An app can start Garner directly with any text at all. Only links are taken, so another
+        // app can't pass off an address as one the owner typed.
+        if (!PaymentLink.isLink(link)) return
         val later = busy || repo.view.value == null ||
             screen in setOf(Screen.NEW_PHRASE, Screen.RESTORE, Screen.REVIEW, Screen.BUMP)
         if (later) waiting = link else fresh(link)
@@ -290,12 +297,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Show and type amounts in the other unit, converting any amount already typed. */
+    /**
+     * Show and type amounts in the other unit, converting any amount already typed. One that isn't
+     * an amount is cleared, since "1.5" refused as grains would otherwise turn into 1.5 XSL.
+     */
     fun switchUnit() {
         val typed = unit.parse(amount)
         repo.unit = unit.other
         unit = repo.unit
-        if (typed != null) amount = unit.forInput(typed)
+        amount = typed?.let(unit::forInput) ?: ""
     }
 
     fun hide(on: Boolean) {

@@ -27,6 +27,7 @@ To check that the APK is genuine, run `apksigner verify --print-certs` on it. Th
 - **`Background.kt`** looks for payments every six hours with the wallet locked, and follows a server's live stream while the app is open.
 - **`Scanner.kt`** reads QR codes with the camera.
 - **`PaymentLink.kt`** reads `scruple:` and `payto://scruple/` payment links, from other apps, QR codes or the clipboard. Opening one only fills in a payment for the owner to check.
+- **`Denomination.kt`** shows and reads amounts in XSL or grains, and holds the smallest payment nodes will relay.
 - **`MainActivity.kt`, `Screens.kt` and `Theme.kt`** are the interface, in Jetpack Compose.
 
 The wallet opens locked. The app asks for a fingerprint or screen lock only to store the phrase, sign a payment or look for more addresses, and the keys leave memory straight afterwards.

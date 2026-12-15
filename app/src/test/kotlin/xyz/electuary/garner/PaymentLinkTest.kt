@@ -73,6 +73,13 @@ class PaymentLinkTest {
             parse("payto://scruple/$main?amount=XSL:1.5&receiver-name=Corner%20Caf%C3%A9&message=Order%2042"),
         )
         assertEquals(150_000_000uL, parse("PAYTO://SCRUPLE/$main?amount=xsl:1.5").grains)
+        val hex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        assertEquals(PaymentLink("xsl1:$hex", null, null, null, legacy = true), parse("payto://scruple/xsl1%3A$hex"))
+        assertEquals(PaymentLink("xsl2:$hex", null, null, null, legacy = true), parse("payto://scruple/xsl2:$hex"))
+        bad("payto://scruple/xsl3:$hex")
+        bad("payto://scruple/xsl1:${hex.dropLast(2)}")
+        bad("payto://scruple/xsl1:${hex.dropLast(2)}zz")
+        bad("scruple:xsl1:$hex")
         bad("payto://bitcoin/bc1qexample")
         bad("payto://scruple/$main?amount=EUR:1")
     }

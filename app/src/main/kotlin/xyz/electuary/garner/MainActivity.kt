@@ -78,6 +78,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     var hidden by mutableStateOf(repo.hidden)
         private set
+    var unit by mutableStateOf(repo.unit)
+        private set
 
     var to by mutableStateOf("")
     var amount by mutableStateOf("")
@@ -201,7 +203,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             typeAddress(text)
             return
         }
+        if (link.legacy && repo.network != Network.MAINNET) {
+            message = "This link uses an old kind of address, which Garner only accepts on mainnet."
+            return
+        }
         // Only fills in the payment. Nothing is signed or sent until the owner reviews it.
+        // checkAddress turns an old hex address into the usual form, which is what gets shown.
         val address = try {
             checkAddress(link.address, repo.network).address
         } catch (e: WalletException) {
@@ -214,7 +221,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         to = address
-        amount = link.grains?.let(::xsl) ?: ""
+        amount = link.grains?.let(unit::forInput) ?: ""
         all = false
         fromLink = link
     }
@@ -281,6 +288,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 refreshing = false
             }
         }
+    }
+
+    /** Show and type amounts in the other unit, converting any amount already typed. */
+    fun switchUnit() {
+        val typed = unit.parse(amount)
+        repo.unit = unit.other
+        unit = repo.unit
+        if (typed != null) amount = unit.forInput(typed)
     }
 
     fun hide(on: Boolean) {

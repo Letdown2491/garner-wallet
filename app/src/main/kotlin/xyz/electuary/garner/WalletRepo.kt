@@ -96,6 +96,11 @@ class WalletRepo(context: Context) {
         get() = settings.getBoolean("hidden", false)
         set(on) = settings.edit().putBoolean("hidden", on).apply()
 
+    /** Whether amounts are shown and typed in XSL or grains. */
+    var unit: Denomination
+        get() = Denomination.entries.find { it.name == settings.getString("unit", null) } ?: Denomination.XSL
+        set(chosen) = settings.edit().putString("unit", chosen.name).apply()
+
     var notifies: Boolean
         get() = settings.getBoolean("notify", true)
         set(on) = settings.edit().putBoolean("notify", on).apply()

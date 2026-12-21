@@ -4,9 +4,10 @@ import java.math.BigDecimal
 import java.math.BigInteger
 import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
+import xyz.electuary.smallestPayment
 
-/** Scruple's nodes won't relay a payment smaller than this (DUST_FLOOR in Scruple's params.rs). */
-const val SMALLEST_PAYMENT = 5_000uL
+/** Scruple's nodes won't relay a payment smaller than this. Electuary keeps it in step with Scruple. */
+val SMALLEST_PAYMENT: ULong by lazy { smallestPayment() }
 
 /**
  * The most grains Garner can pay. Typed amounts are read as signed 64-bit numbers, so this is far

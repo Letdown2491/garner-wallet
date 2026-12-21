@@ -90,9 +90,9 @@ class DenominationTest {
     }
 
     @Test
-    fun `knows the smallest payment`() {
-        assertEquals("0.00005", Denomination.XSL.format(SMALLEST_PAYMENT))
-        assertEquals("5,000", Denomination.GRAINS.format(SMALLEST_PAYMENT))
+    fun `formats the smallest payment`() {
+        assertEquals("0.00005", Denomination.XSL.format(5_000uL))
+        assertEquals("5,000", Denomination.GRAINS.format(5_000uL))
     }
 
     @Test

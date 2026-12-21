@@ -10,7 +10,9 @@ import android.content.Intent
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -32,16 +34,17 @@ import xyz.electuary.WalletException
 
 class GarnerApp : Application() {
     val repo by lazy { WalletRepo(this) }
+    val cash by lazy { Cash(this, repo) }
 
     override fun onCreate() {
         super.onCreate()
         val channel = NotificationChannel("payments", "Payments", NotificationManager.IMPORTANCE_DEFAULT)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        if (repo.notifies) SyncWorker.schedule(this)
+        if (repo.notifies) SyncWorker.schedule(this, repo.checks)
     }
 }
 
-/** Looks for payments every few hours. The wallet stays locked, so it needs nobody's fingerprint. */
+/** Looks for payments as often as the owner chose. The wallet stays locked, so it needs nobody's fingerprint. */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val repo = (applicationContext as GarnerApp).repo
@@ -83,13 +86,62 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             WorkManager.getInstance(context).cancelUniqueWork("sync")
         }
 
-        fun schedule(context: Context) {
-            val request = PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS)
+        fun schedule(context: Context, checks: Checks) {
+            if (checks == Checks.OFF) return stop(context)
+            val request = PeriodicWorkRequestBuilder<SyncWorker>(checks.minutes, TimeUnit.MINUTES)
                 .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
                 .build()
+            // UPDATE keeps the schedule's place, but takes a new interval.
             WorkManager.getInstance(context)
-                .enqueueUniquePeriodicWork("sync", ExistingPeriodicWorkPolicy.KEEP, request)
+                .enqueueUniquePeriodicWork("sync", ExistingPeriodicWorkPolicy.UPDATE, request)
         }
+    }
+}
+
+/**
+ * Follows moves between pockets while the app is closed, every few minutes until none is waiting.
+ * Asking the mint how a move is doing needs no keys, so this needs nobody's fingerprint either.
+ * Only claiming the cash does, so it says when the cash is ready.
+ */
+class CashWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as GarnerApp
+        val ready = app.cash.track()
+        if (ready.isNotEmpty() && app.repo.notifies) notify(ready.sumOf { it.grains.toLong() }.toULong())
+        if (app.cash.view.value.waiting.isNotEmpty()) schedule(applicationContext)
+        return Result.success()
+    }
+
+    private fun notify(grains: ULong) {
+        val repo = (applicationContext as GarnerApp).repo
+        val open = Intent(applicationContext, MainActivity::class.java)
+        val notification = Notification.Builder(applicationContext, "payments")
+            .setSmallIcon(R.drawable.notify)
+            .setContentTitle("Your cash is ready")
+            .setContentText(if (repo.hidden) "Open Garner to add it to Cash" else "Open Garner to add ${repo.unit.format(grains)} ${repo.unit.label} to Cash")
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(PendingIntent.getActivity(applicationContext, 0, open, PendingIntent.FLAG_IMMUTABLE))
+            .setAutoCancel(true)
+            .build()
+        applicationContext.getSystemService(NotificationManager::class.java).notify(2, notification)
+    }
+
+    companion object {
+        fun schedule(context: Context) {
+            val request = OneTimeWorkRequestBuilder<CashWorker>()
+                .setInitialDelay(10, TimeUnit.MINUTES)
+                .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork("cash", ExistingWorkPolicy.REPLACE, request)
+        }
+    }
+}
+
+/** While the app is open, follow moves between pockets every so often. */
+suspend fun followMoves(cash: Cash) {
+    while (true) {
+        if (cash.view.value.waiting.isNotEmpty()) cash.track()
+        delay(20_000)
     }
 }
 

@@ -83,11 +83,11 @@ import xyz.electuary.SendAmount
 import xyz.electuary.newWalletBirthday
 
 /** An amount, or a mask that's the same for every amount, so it doesn't give away the size. */
-private fun amount(grains: ULong, hidden: Boolean, unit: Denomination) = if (hidden) unit.mask else unit.format(grains)
+internal fun amount(grains: ULong, hidden: Boolean, unit: Denomination) = if (hidden) unit.mask else unit.format(grains)
 
-private fun count(n: ULong): String = NumberFormat.getIntegerInstance().format(n.toLong())
+internal fun count(n: ULong): String = NumberFormat.getIntegerInstance().format(n.toLong())
 
-private fun host(url: String) = url.substringAfter("://")
+internal fun host(url: String) = url.substringAfter("://")
 
 @Composable
 fun App(model: AppModel, activity: FragmentActivity) {
@@ -101,7 +101,7 @@ fun App(model: AppModel, activity: FragmentActivity) {
         model.screen == Screen.RESTORE -> Restore(model, activity, back)
         view == null -> Welcome(model)
         else -> when (model.screen) {
-            Screen.RECEIVE -> Receive(view, back)
+            Screen.RECEIVE -> Receive(model, view, back)
             Screen.SEND -> Send(model, view, activity, back)
             Screen.SCAN_ADDRESS -> Scanner(back, model::entered)
             Screen.REVIEW -> Review(model, view, back)
@@ -109,9 +109,18 @@ fun App(model: AppModel, activity: FragmentActivity) {
             Screen.BUMP -> Bump(model, back)
             Screen.SETTINGS -> Settings(model, activity, back)
             Screen.PHRASE -> ShowPhrase(model, back)
+            Screen.CHECKS -> ChooseChecks(model, back)
             Screen.SERVERS -> Servers(model, back)
             Screen.ADD_SERVER -> AddServer(model, back)
             Screen.SCAN_SERVER -> Scanner(back, model::scannedServer)
+            Screen.CASH -> CashDetails(model, activity, back)
+            Screen.MINT -> MintDetails(model, activity, back)
+            Screen.SAVINGS -> SavingsDetails(model, view, back)
+            Screen.SCAN_CASH -> Scanner(back, model::enteredCash)
+            Screen.MOVE -> Move(model, view, activity, back)
+            Screen.SEND_CASH -> SendCash(model, activity, back)
+            Screen.CASH_SENT -> CashSent(model, back)
+            Screen.CLAIM -> Claim(model, activity, back)
             else -> Home(model, view, activity)
         }
     }
@@ -211,6 +220,8 @@ private fun Home(model: AppModel, view: WalletView, activity: FragmentActivity) 
 private fun HomeList(model: AppModel, view: WalletView, activity: FragmentActivity) {
     val hidden = model.hidden
     val unit = model.unit
+    val pocket by model.cash.view.collectAsStateWithLifecycle()
+    val rows = remember(view.history, pocket.payments) { listRows(view.history, pocket.payments) }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(24.dp, 8.dp, 24.dp, 24.dp),
@@ -229,14 +240,9 @@ private fun HomeList(model: AppModel, view: WalletView, activity: FragmentActivi
             Spacer(Modifier.height(32.dp))
             Box(
                 Modifier.clickable(onClickLabel = "Show as ${unit.other.label}") { model.switchUnit() },
-            ) { BigAmount(view.balance.spendable, unit, hidden) }
-            val b = view.balance
-            if (b.incoming > 0uL) {
-                // Change from the wallet's own payments comes back this way too.
-                val why = if (b.outgoing > 0uL) "once your payment is in a block" else "on its way in"
-                Text("+${amount(b.incoming, hidden, unit)} $why", style = Type.small, color = Palette.gold)
-            }
-            if (b.immature > 0uL) Text("${amount(b.immature, hidden, unit)} mined, not ready to spend", style = Type.small, color = Palette.soft)
+            ) { BigAmount(savings(view) + pocket.grains + pocket.moving, unit, hidden) }
+            Spacer(Modifier.height(16.dp))
+            Pockets(model, view, pocket)
             Spacer(Modifier.height(24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Action("Receive", Modifier.weight(1f), Look.LINE) { model.show(Screen.RECEIVE) }
@@ -247,6 +253,7 @@ private fun HomeList(model: AppModel, view: WalletView, activity: FragmentActivi
             Spacer(Modifier.height(12.dp))
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Message(model.message, Palette.gold)
+                Toast(model)
                 if (model.waiting != null) {
                     Text("You opened a payment link.")
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -267,22 +274,28 @@ private fun HomeList(model: AppModel, view: WalletView, activity: FragmentActivi
             Spacer(Modifier.height(24.dp))
             Text("Payments", Modifier.padding(bottom = 10.dp).semantics { heading() }, style = Type.heading)
         }
-        if (view.history.isEmpty()) item {
+        if (rows.isEmpty()) item {
             HorizontalDivider(color = Palette.rule)
             Text("None yet. Tap Receive to get your address.", Modifier.padding(vertical = 14.dp), color = Palette.soft)
         }
-        items(view.history, key = { it.txid }) { entry ->
+        items(rows, key = { it.key }) { row ->
             HorizontalDivider(color = Palette.rule)
-            Entry(entry, hidden, unit) { model.showPayment(entry.txid) }
-            if (entry.txid in view.unsure) {
-                Action("Send again", Modifier.padding(bottom = 12.dp), Look.QUIET, !model.busy) { model.sendAgain(entry.txid) }
+            when (row) {
+                is ListRow.Chain -> {
+                    val entry = row.entry
+                    Entry(entry, hidden, unit) { model.showPayment(entry.txid) }
+                    if (entry.txid in view.unsure) {
+                        Action("Send again", Modifier.padding(bottom = 12.dp), Look.QUIET, !model.busy) { model.sendAgain(entry.txid) }
+                    }
+                }
+                is ListRow.Cash -> CashEntry(model, activity, row.payment)
             }
         }
     }
 }
 
 @Composable
-private fun BigAmount(grains: ULong, unit: Denomination, hidden: Boolean = false) {
+internal fun BigAmount(grains: ULong, unit: Denomination, hidden: Boolean = false) {
     val text = amount(grains, hidden, unit)
     Text(
         buildAnnotatedString {
@@ -339,11 +352,11 @@ private fun Chain(view: WalletView, onClick: () -> Unit) {
 private const val BLOCKS = 24
 
 @Composable
-private fun Entry(entry: HistoryEntry, hidden: Boolean, unit: Denomination, onClick: () -> Unit) =
+internal fun Entry(entry: HistoryEntry, hidden: Boolean, unit: Denomination, label: String? = null, onClick: () -> Unit) =
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Show details", onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         val waiting = entry.height == null
         Column(Modifier.weight(1f)) {
-            Text(kind(entry))
+            Text(label ?: kind(entry))
             val context = LocalContext.current
             val time = entry.time
             val detail = when {
@@ -452,7 +465,7 @@ private fun Bump(model: AppModel, back: () -> Unit) {
 }
 
 @Composable
-private fun Receive(view: WalletView, back: () -> Unit) {
+private fun Receive(model: AppModel, view: WalletView, back: () -> Unit) {
     val address = view.address
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
@@ -479,17 +492,22 @@ private fun Receive(view: WalletView, back: () -> Unit) {
             SelectionContainer { Text(address, style = Type.data) }
             Text("You get a new address after each payment, which makes your payments harder to link.", color = Palette.soft)
         }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Message(model.message)
+            Text("Got cash from someone? Paste or scan it.", style = Type.small, color = Palette.soft)
+            PasteOrScan(model::enteredCash) { model.show(Screen.SCAN_CASH) }
+        }
     }
 }
 
 @Composable
-private fun QrCode(text: String) {
+internal fun QrCode(text: String, description: String = "The address as a QR code") {
     val code = remember(text) {
         QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 2))
     }
     Canvas(
         Modifier.fillMaxWidth().aspectRatio(1f).background(Color(0xFFF3EFE4))
-            .semantics { contentDescription = "The address as a QR code" },
+            .semantics { contentDescription = description },
     ) {
         val cell = size.width / code.width
         for (y in 0 until code.height) for (x in 0 until code.width) {
@@ -500,7 +518,7 @@ private fun QrCode(text: String) {
 }
 
 @Composable
-private fun PasteOrScan(onPaste: (String) -> Unit, onScan: () -> Unit) {
+internal fun PasteOrScan(onPaste: (String) -> Unit, onScan: () -> Unit) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -532,6 +550,7 @@ private fun Send(model: AppModel, view: WalletView, activity: FragmentActivity, 
             model.review(activity, sending!!)
         }
     }) {
+        PayFrom(model, cash = false)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Field("To", model.to, model::typeAddress, "Scruple address", lines = 2, keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii))
             PasteOrScan(model::entered) { model.show(Screen.SCAN_ADDRESS) }
@@ -573,7 +592,7 @@ private fun FromLink(link: PaymentLink) {
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.FeeChoice(model: AppModel, fee: Fee, name: String, detail: String) {
+internal fun androidx.compose.foundation.layout.RowScope.FeeChoice(model: AppModel, fee: Fee, name: String, detail: String) {
     val on = model.fee == fee
     Column(
         Modifier.weight(1f).background(if (on) Palette.ink else Color.Transparent)
@@ -613,7 +632,7 @@ private fun Review(model: AppModel, view: WalletView, back: () -> Unit) {
 }
 
 @Composable
-private fun Line(name: String, value: String, strong: Boolean = false) {
+internal fun Line(name: String, value: String, strong: Boolean = false) {
     HorizontalDivider(color = Palette.rule)
     Row(Modifier.padding(vertical = 11.dp)) {
         Text(name, Modifier.weight(1f), style = Type.data.copy(fontSize = 15.sp), color = Palette.soft)
@@ -646,8 +665,8 @@ private fun Settings(model: AppModel, activity: FragmentActivity, back: () -> Un
             val servers = model.repo.servers.size
             Setting("Servers", if (servers == 1) "1 in use. Two or more is safer" else "$servers in use") { model.show(Screen.SERVERS) }
             Setting("Recovery phrase", "Show the 24 words again") { model.showPhrase(activity) }
-            val on = if (model.notifies) "On. Looks every 6 hours" else "Off. Looks only while open"
-            Setting("Payment notifications", on) { model.notify(!model.notifies) }
+            val every = if (model.checks == Checks.OFF) "Off. Looks only while open" else model.checks.label
+            Setting("Payment notifications", every) { model.show(Screen.CHECKS) }
             Setting("Check all blocks again", "If a payment seems to be missing") { sure = "rescan" }
             if (sure == "rescan") Confirm("Your balance will be wrong until it finishes.", "Check all blocks", !model.busy, { sure = null }) { model.rescan() }
             Setting("Remove this wallet", "From this phone only", Palette.warning) { sure = "remove" }
@@ -657,12 +676,29 @@ private fun Settings(model: AppModel, activity: FragmentActivity, back: () -> Un
 }
 
 @Composable
-private fun Confirm(text: String, action: String, enabled: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) =
+internal fun Confirm(text: String, action: String, enabled: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) =
     Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(text, color = Palette.soft)
         Action(action, enabled = enabled, onClick = onConfirm)
         Action("Cancel", look = Look.QUIET, onClick = onCancel)
     }
+
+@Composable
+private fun ChooseChecks(model: AppModel, back: () -> Unit) = Page("Payment notifications", back) {
+    Column {
+        for (choice in Checks.entries) {
+            HorizontalDivider(color = Palette.rule)
+            Row(
+                Modifier.fillMaxWidth().selectable(model.checks == choice, role = Role.RadioButton) { model.check(choice) }.heightIn(min = 60.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(choice.label, Modifier.weight(1f))
+                if (model.checks == choice) Icon(painterResource(R.drawable.check), null, Modifier.size(18.dp), tint = Palette.good)
+            }
+        }
+    }
+    Text("Garner looks for payments this often while it’s closed. More often uses a little more battery and data.", style = Type.small, color = Palette.muted)
+}
 
 @Composable
 private fun ShowPhrase(model: AppModel, back: () -> Unit) = Page("Your recovery phrase", back) {

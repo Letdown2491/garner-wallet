@@ -22,6 +22,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -47,14 +49,24 @@ enum class Screen(val parent: Screen?) {
     BUMP(PAYMENT),
     SETTINGS(HOME),
     PHRASE(SETTINGS),
+    CHECKS(SETTINGS),
     SERVERS(SETTINGS),
     ADD_SERVER(SERVERS),
     SCAN_SERVER(ADD_SERVER),
+    CASH(HOME),
+    MINT(CASH),
+    SAVINGS(HOME),
+    SCAN_CASH(RECEIVE),
+    MOVE(HOME),
+    SEND_CASH(HOME),
+    CASH_SENT(HOME),
+    CLAIM(HOME),
 }
 
 /** What has to outlive a rotation: the screen, what's typed, and work that's half done. */
 class AppModel(app: Application) : AndroidViewModel(app) {
     val repo = (app as GarnerApp).repo
+    val cash = (app as GarnerApp).cash
     var screen by mutableStateOf(Screen.HOME)
         private set
     var busy by mutableStateOf(false)
@@ -86,6 +98,36 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var all by mutableStateOf(false)
     var fee by mutableStateOf(Fee.NORMAL)
 
+    /** A note to go with cash. */
+    var note by mutableStateOf("")
+
+    /** Which way Move between pockets goes: into Cash, or back to Savings. */
+    var intoCash by mutableStateOf(true)
+
+    /** Cash just made, to hand over. */
+    var made by mutableStateOf<String?>(null)
+        private set
+
+    /** Cash someone handed over, waiting to be claimed. */
+    var claiming by mutableStateOf<CashCode?>(null)
+        private set
+
+    var mintUrl by mutableStateOf("")
+
+    /** A line saying something worked, which goes away by itself. */
+    var toast by mutableStateOf<String?>(null)
+        private set
+    private var toastJob: Job? = null
+
+    private fun say(text: String) {
+        toast = text
+        toastJob?.cancel()
+        toastJob = viewModelScope.launch {
+            delay(4_000)
+            toast = null
+        }
+    }
+
     /** The link that filled in the payment, for what it says about it. */
     var fromLink by mutableStateOf<PaymentLink?>(null)
         private set
@@ -102,7 +144,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     var newServerState by mutableStateOf<ServerState?>(null)
         private set
-    var notifies by mutableStateOf(repo.notifies)
+    var checks by mutableStateOf(repo.checks)
         private set
 
     fun show(next: Screen) {
@@ -117,7 +159,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             all = false
             fee = Fee.NORMAL
             fromLink = null
+            note = ""
+            intoCash = true
         }
+        if (next != Screen.CASH_SENT) made = null
+        if (next != Screen.CLAIM) claiming = null
         if (next == Screen.SERVERS) checkServers()
         if (next == Screen.ADD_SERVER && screen == Screen.SERVERS) {
             typeServer("")
@@ -191,6 +237,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Fill in Send from a pasted or scanned code, which may be an address or a payment link. */
     fun entered(text: String) {
+        // Cash someone handed over goes straight to Claim, which says what it is before anything happens.
+        readCashCode(text)?.let { code ->
+            show(Screen.CLAIM)
+            claiming = code
+            return
+        }
         val link = try {
             PaymentLink.parse(text)
         } catch (e: BadLink) {
@@ -392,11 +444,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         repo.startSync()
     }
 
-    fun notify(on: Boolean) {
-        repo.notifies = on
-        notifies = on
-        val app = getApplication<Application>()
-        if (on) SyncWorker.schedule(app) else SyncWorker.stop(app)
+    fun check(every: Checks) {
+        repo.checks = every
+        checks = every
+        SyncWorker.schedule(getApplication(), every)
     }
 
     fun rescan() = act {
@@ -406,9 +457,100 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun remove() = act {
         repo.remove()
+        cash.remove()
         hidden = repo.hidden
-        notify(repo.notifies)
+        check(repo.checks)
         goTo(Screen.HOME)
+    }
+
+    /** Scanned or pasted on the Cash screen: only cash makes sense there. */
+    fun enteredCash(text: String) {
+        val code = readCashCode(text)
+        if (code == null) {
+            show(Screen.RECEIVE)
+            message = "That isn’t cash."
+            return
+        }
+        show(Screen.CLAIM)
+        claiming = code
+    }
+
+    fun sendCash(activity: FragmentActivity) = act {
+        val grains = unit.parse(amount) ?: error("Type an amount.")
+        if (askOwner(activity, "Make cash to send")) {
+            val token = cash.send(grains, note.ifBlank { null })
+            goTo(Screen.CASH_SENT)
+            made = token
+        }
+    }
+
+    fun claim(activity: FragmentActivity) = act {
+        val code = claiming ?: return@act
+        if (askOwner(activity, "Claim cash")) {
+            val got = cash.claim(code)
+            goTo(Screen.HOME)
+            say(if (hidden) "Claimed. It’s in Cash" else "Claimed ${unit.format(got)} ${unit.label}")
+        }
+    }
+
+    fun reclaim(activity: FragmentActivity, id: String) = act {
+        if (askOwner(activity, "Reclaim cash")) {
+            cash.reclaim(id)
+            say("It’s back in Cash")
+        }
+    }
+
+    fun move(activity: FragmentActivity) = act {
+        val grains = unit.parse(amount) ?: error("Type an amount.")
+        if (intoCash) {
+            // Got before the fingerprint, as the phrase can only be read for a few seconds after.
+            val rate = repo.rate(fee)
+            if (askOwner(activity, "Move to Cash")) {
+                cash.moveIn(grains, rate)
+                CashWorker.schedule(getApplication())
+                goTo(Screen.HOME)
+                say("On its way to Cash")
+            }
+        } else if (askOwner(activity, "Move to Savings")) {
+            cash.moveOut(grains)
+            CashWorker.schedule(getApplication())
+            goTo(Screen.HOME)
+            say("On its way to Savings")
+        }
+    }
+
+    /** Finish moves that were waiting, and look at the mint again. */
+    fun updateCash(activity: FragmentActivity) = act {
+        val before = cash.view.value.grains
+        if (askOwner(activity, "Add it to Cash")) {
+            cash.update()
+            val gained = cash.view.value.grains.let { if (it > before) it - before else 0uL }
+            say(
+                when {
+                    gained == 0uL -> "Cash is up to date"
+                    hidden -> "Added to Cash"
+                    else -> "Added ${unit.format(gained)} ${unit.label} to Cash"
+                },
+            )
+        }
+    }
+
+    /** Open Move, going the given way. */
+    fun startMove(intoCash: Boolean) {
+        show(Screen.MOVE)
+        this.intoCash = intoCash
+    }
+
+    fun useMint(activity: FragmentActivity) = act {
+        var url = mintUrl.trim()
+        if (url.isEmpty()) error("Type the mint’s address.")
+        if ("://" !in url) url = "https://$url"
+        if (!isSafeMint(url)) error("Garner only uses mints with an https address.")
+        if (askOwner(activity, "Use this mint")) {
+            cash.join(url)
+            mintUrl = ""
+            say("Garner now keeps cash at ${host(url)}")
+        }
     }
 
     /** Don't leave the words on screen for whoever opens the app next. */
@@ -472,6 +614,7 @@ class MainActivity : FragmentActivity() {
                     if (hasWallet) {
                         if (Build.VERSION.SDK_INT >= 33 && repo.notifies) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
                         repo.startSync()
+                        launch { followMoves(model.cash) }
                         followLive(repo)
                     }
                 }

@@ -24,13 +24,22 @@ jobs:
           ref: v0.5.1
           path: electuary
 
+      - uses: actions/checkout@v7
+        with:
+          repository: scruple-money/scruple-mint
+          # The commit Garner's ecash is built on. scruple-mint has no release tags yet.
+          ref: e5d110f767152b6f9f623cbc5cfd0d077105ac23
+          path: scruple-mint
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: electuary
+          workspaces: |
+            electuary
+            scruple-mint
 
       - uses: actions/setup-java@v5
         with:
@@ -40,6 +49,9 @@ jobs:
 
       - name: Build Electuary's library
         run: electuary/kotlin/generate.sh
+
+      - name: Build the ecash SDK's library
+        run: garner-wallet/scripts/build-cash.sh scruple-mint
 
       # The release build runs R8, which breaks the app if a keep rule is wrong.
       - name: Check and build

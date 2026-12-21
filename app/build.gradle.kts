@@ -15,8 +15,8 @@ android {
         applicationId = "xyz.electuary.garner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 5
+        versionName = "0.3.0"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -62,6 +62,7 @@ android {
 
 dependencies {
     implementation("xyz.electuary:electuary-android")
+    implementation(project(":scruple-cash"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
@@ -79,4 +80,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
 
     testImplementation("junit:junit:4.13.2")
+    // Android's own org.json only works on a phone, so the tests use the original.
+    testImplementation("org.json:json:20261213")
 }

@@ -2,6 +2,21 @@
 
 Every release of Garner Wallet, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] - 2026-12-20
+
+### Added
+
+- **A Cash pocket.** Next to Savings, Garner now holds ecash: Scruple cash kept by a mint, which you can hand to someone as a code or QR code, quickly and privately, without waiting for a block. It uses the same 24 words as Savings and as Scruple's Android wallet, so cash made there shows up here too. Garner starts at scruple.grownostr.org and keeps at most 0.5 XSL in Cash, as nobody has audited the mint.
+- **Moving between pockets.** "Add from Savings" pays the mint from Savings, and the cash arrives once that payment has its confirmations. Garner follows it without your fingerprint and tells you when it's ready; tap it to add it to Cash. "Move to Savings" sends cash back to your own address.
+- **Sending and claiming cash.** Send asks which pocket to pay from. Cash you send can carry a short note, and you can reclaim it if nobody claims it. To claim cash someone gave you, paste or scan it on Receive. Every cash action needs your fingerprint or screen lock.
+- **Choose how often Garner checks.** Payment notifications can look every 15 minutes, every hour, every 6 hours or once a day, or not at all. If you had them on, they stay at every 6 hours.
+
+### Changed
+
+- **A simpler home screen.** The total sits above two tiles, Cash and Savings, which each open their own screen with their own payments. A move between pockets shows as one row with its progress.
+- **Your balance stays steady while you pay.** Change from your own payment now counts as soon as you send, as it can't be lost. Before, the balance dropped by the whole coin you spent until the next block. Payments from others still count once they're in a block, and Savings says when something is waiting.
+- **Built on Electuary 0.5.1**, which also tells Garner the smallest payment Scruple's nodes pass on, rather than Garner keeping its own copy.
+
 ## [0.2.2] - 2026-12-15
 
 ### Added
@@ -44,5 +59,7 @@ The first public release.
 - **Locked away.** The recovery phrase is encrypted with a key from your phone's secure hardware, and needs your fingerprint or screen lock.
 - **Background checks.** Garner looks for payments every six hours while it's closed, and you can turn that off.
 
+[0.3.0]: https://github.com/Letdown2491/garner-wallet/compare/v0.2.2...v0.3.0
+[0.2.2]: https://github.com/Letdown2491/garner-wallet/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Letdown2491/garner-wallet/compare/v0.2...v0.2.1
 [0.2]: https://github.com/Letdown2491/garner-wallet/releases/tag/v0.2

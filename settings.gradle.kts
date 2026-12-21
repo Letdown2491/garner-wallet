@@ -20,4 +20,6 @@ rootProject.name = "garner-wallet"
 // which takes the place of xyz.electuary:electuary-android.
 includeBuild(providers.gradleProperty("electuary").getOrElse("../electuary") + "/kotlin")
 
-include(":app")
+// The ecash SDK isn't published either. Its own Gradle build uses an older Android plugin than
+// Garner's, so :scruple-cash compiles its sources from a copy of scruple-mint's repository instead.
+include(":app", ":scruple-cash")

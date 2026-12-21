@@ -54,6 +54,15 @@ data class Listed(val url: String, val operator: String)
 
 enum class Fee { LOW, NORMAL, PRIORITY }
 
+/** How often Garner looks for payments while closed. Android won't run it more often than every 15 minutes. */
+enum class Checks(val minutes: Long, val label: String) {
+    OFF(0, "Off"),
+    QUARTER_HOUR(15, "Every 15 minutes"),
+    HOUR(60, "Every hour"),
+    SIX_HOURS(360, "Every 6 hours"),
+    DAY(1440, "Once a day"),
+}
+
 /** What the screens show of the wallet. */
 data class WalletView(
     val balance: Balance,
@@ -101,9 +110,14 @@ class WalletRepo(context: Context) {
         get() = Denomination.entries.find { it.name == settings.getString("unit", null) } ?: Denomination.XSL
         set(chosen) = settings.edit().putString("unit", chosen.name).apply()
 
-    var notifies: Boolean
-        get() = settings.getBoolean("notify", true)
-        set(on) = settings.edit().putBoolean("notify", on).apply()
+    /** How often to look for payments in the background and say when one arrives. */
+    var checks: Checks
+        get() = Checks.entries.find { it.name == settings.getString("checks", null) }
+            // Before 0.3.0 this was only on or off, and on meant every six hours.
+            ?: if (settings.getBoolean("notify", true)) Checks.SIX_HOURS else Checks.OFF
+        set(chosen) = settings.edit().putString("checks", chosen.name).apply()
+
+    val notifies: Boolean get() = checks != Checks.OFF
 
     /** Null while there's no wallet. */
     val view: StateFlow<WalletView?> get() = shown
@@ -235,16 +249,16 @@ class WalletRepo(context: Context) {
         }
     }
 
-    /** Unlock the wallet for as long as [block] runs. Call [askOwner] first. */
-    private suspend fun <T> unlocked(block: suspend (Wallet) -> T): T {
+    /** Unlock the wallet for as long as [block] runs. Call [askOwner] first, unless [phrase] is given. */
+    private suspend fun <T> unlocked(phrase: ByteArray? = null, block: suspend (Wallet) -> T): T {
         val wallet = wallet!!
-        val phrase = phrases.read()
+        val words = phrase ?: phrases.read()
         try {
-            wallet.unlock(phrase)
+            wallet.unlock(words)
             return block(wallet)
         } finally {
             wallet.lock()
-            phrase.fill(0)
+            if (phrase == null) words.fill(0)
         }
     }
 
@@ -273,6 +287,10 @@ class WalletRepo(context: Context) {
     /** Build and sign a payment, without sending it. Call [askOwner] first. */
     suspend fun prepare(address: String, amount: SendAmount, rate: ULong): Payment =
         change { unlocked { it.preparePayment(address, amount, rate) } }
+
+    /** Build and sign a payment with a [phrase] that's been read already, as moving to Cash does. */
+    internal suspend fun prepare(address: String, amount: SendAmount, rate: ULong, phrase: ByteArray): Payment =
+        change { unlocked(phrase) { it.preparePayment(address, amount, rate) } }
 
     /** Send a payment. If this throws [WalletException.Unsure], it may have been sent. */
     suspend fun send(payment: Payment): Sent = change {

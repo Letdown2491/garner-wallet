@@ -1,11 +1,12 @@
 # Garner Wallet
 
-Garner is a small Android wallet for [Scruple](https://scruple.money) that never tells servers which addresses are yours. It's built on [Electuary](https://github.com/Letdown2491/electuary), and shows how to use Electuary's Kotlin library in an app. It makes or restores a wallet, syncs, shows the balance and payments, sends and receives, and lets people choose their servers. Nobody has independently audited it, so don't keep real savings in it.
+Garner is a small Android wallet for [Scruple](https://scruple.money) that never tells servers which addresses are yours. It's built on [Electuary](https://github.com/Letdown2491/electuary), and shows how to use Electuary's Kotlin library in an app. It makes or restores a wallet, syncs, shows the balance and payments, sends and receives, keeps a little Scruple ecash in a Cash pocket beside your savings, and lets people choose their servers. Nobody has independently audited it, so don't keep real savings in it.
 
 <p>
-  <img src="docs/screenshots/garner-1-home.png" alt="Garner's home screen, with the balance, the last 24 blocks and recent payments" width="250">
-  <img src="docs/screenshots/garner-2-payment.png" alt="The details of a payment Garner sent" width="250">
-  <img src="docs/screenshots/garner-3-settings.png" alt="Garner's settings" width="250">
+  <img src="docs/screenshots/garner-1-home.png" alt="Garner's home screen, with the total, the Cash and Savings pockets, the last 24 blocks and recent payments" width="200">
+  <img src="docs/screenshots/garner-2-cash.png" alt="The Cash pocket, held by scruple.grownostr.org, with its payments" width="200">
+  <img src="docs/screenshots/garner-3-send.png" alt="Sending cash, with a note" width="200">
+  <img src="docs/screenshots/garner-5-settings.png" alt="Garner's settings" width="200">
 </p>
 
 ## Install it
@@ -24,25 +25,28 @@ To check that the APK is genuine, run `apksigner verify --print-certs` on it. Th
 
 - **`WalletRepo.kt`** holds the app's one `Wallet`. Everything that changes the wallet goes through it, so saving, syncing and paying never get in each other's way.
 - **`PhraseVault.kt`** encrypts the recovery phrase with a key from the phone's secure hardware, which only works just after the owner unlocks it.
-- **`Background.kt`** looks for payments every six hours with the wallet locked, and follows a server's live stream while the app is open.
+- **`Background.kt`** looks for payments as often as the owner chooses with the wallet locked, follows moves between pockets until they're ready, and follows a server's live stream while the app is open.
 - **`Scanner.kt`** reads QR codes with the camera.
 - **`PaymentLink.kt`** reads `scruple:` and `payto://scruple/` payment links, from other apps, QR codes or the clipboard. Opening one only fills in a payment for the owner to check.
+- **`Cash.kt`** is the Cash pocket: ecash held by a mint, through [scruple-mint](https://github.com/scruple-money/scruple-mint)'s library. It uses the same 24 words as Savings, as Scruple's own Android wallet does, so it opens only for one action at a time after the owner unlocks the phrase. `CashScreens.kt` is its interface.
 - **`Denomination.kt`** shows and reads amounts in XSL or grains, and holds the smallest payment nodes will relay.
 - **`MainActivity.kt`, `Screens.kt` and `Theme.kt`** are the interface, in Jetpack Compose.
 
-The wallet opens locked. The app asks for a fingerprint or screen lock only to store the phrase, sign a payment or look for more addresses, and the keys leave memory straight afterwards.
+The wallet opens locked. The app asks for a fingerprint or screen lock only to store the phrase, sign a payment, look for more addresses or do anything with cash, and the keys leave memory straight afterwards.
 
 ## Build it
 
-You need what [the library needs](https://github.com/Letdown2491/electuary/blob/main/kotlin/README.md#build-it), and a phone with a 64-bit ARM processor. Put Electuary's repository beside this one, build its native library, then build the app:
+You need what [the library needs](https://github.com/Letdown2491/electuary/blob/main/kotlin/README.md#build-it), and a phone with a 64-bit ARM processor. Put the repositories of Electuary and scruple-mint beside this one, build their native libraries, then build the app:
 
 ```sh
 git clone https://github.com/Letdown2491/electuary ../electuary
+git clone https://github.com/scruple-money/scruple-mint ../scruple-mint
 ../electuary/kotlin/generate.sh
+scripts/build-cash.sh
 ./gradlew installDebug
 ```
 
-If Electuary is somewhere else, add `-Pelectuary=PATH`.
+CI builds the Electuary release and the scruple-mint commit named in `.github/workflows/ci.yml`, so check those out to build what CI builds. If either repository is somewhere else, add `-Pelectuary=PATH` or `-PscrupleMint=PATH`, and give `scripts/build-cash.sh` the path too.
 
 `installRelease` installs a build shrunk by R8, as a published app would be. It's signed with your debug key unless you add `-Psigning=FILE`, where the file gives the `storeFile` and `password` of a keystore whose key is called `garner`. Phones only accept updates signed with the same key, so keep a backup of it.
 
@@ -59,4 +63,4 @@ Tick "Use the test chain on this computer" when making a wallet, then mine some 
 
 ## Licence
 
-Garner is free to use and change under the [MIT licence](LICENSE). The fonts are Chivo Mono and Newsreader, under the [SIL Open Font License](licences).
+Garner is free to use and change under the [MIT licence](LICENSE). The fonts are Chivo Mono and Newsreader, under the [SIL Open Font License](licences). Cash uses scruple-mint's ecash library, under [its MIT licence](licences/MIT-scruple-mint.txt).

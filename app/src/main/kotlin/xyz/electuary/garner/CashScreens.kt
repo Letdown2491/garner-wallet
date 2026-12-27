@@ -273,7 +273,7 @@ internal fun MintDetails(model: AppModel, activity: FragmentActivity, back: () -
             Field("Mint address", model.mintUrl, { model.mintUrl = it }, "https://", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
         }
         Text("A mint holds the coins behind your cash, and nobody has audited this one. Keep amounts small, and savings in Savings.", color = Palette.gold)
-        Text("Using these words for cash in another app too? Spend from one at a time, as each only sees what the other spent once it looks again.", style = Type.small, color = Palette.muted)
+        Text("Keep cash in only one app for these words. If two apps use the same words for cash, some of it can be lost, even when you’re only receiving.", style = Type.small, color = Palette.muted)
     }
 }
 

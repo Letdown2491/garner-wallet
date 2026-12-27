@@ -2,6 +2,12 @@
 
 Every release of Garner Wallet, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- **A clearer warning about sharing your words.** Garner used to say to spend cash from one app at a time. It now says to keep cash in only one app for each set of words, as two apps using the same words can lose some of it, even when you're only receiving.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

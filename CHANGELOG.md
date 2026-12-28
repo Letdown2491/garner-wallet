@@ -6,14 +6,16 @@ Every release of Garner Wallet, newest first. The format follows [Keep a Changel
 
 ### Added
 
-- **Device codes, for using more than one phone or app.** Two apps on the same 24 words can lose cash. Now you can keep the words in one wallet, and give every other device its own code: open Settings, then Other devices, and scan the code on the other phone. Each device has its own Savings and Cash, and your words can recover them all.
-- **Setting up Garner with a device code.** On a new phone, choose "Use a device code" and scan or paste one from Garner, or from another wallet that makes codes starting with `xslsubA`.
-- **Marking a device as retired or lost,** so its number is never used again.
+- **Cash on more than one device.** Open Settings, then "Use Cash on another device", and scan the code it shows on the other one. That device gets its own balance, separate from yours, so the two can't clash. Your 24 words and the device's number can bring its money back.
+- **Restoring from a code.** "Restore a wallet" now takes either your 24 words or a code from another device, starting with `xslsubA`. The code can come from Garner or any other wallet that makes them.
+- **Cash beside another app on the same words.** Two apps with Cash on the same 24 words can lose it. If you restore a wallet, Garner asks once whether you use Cash with those words elsewhere. If you do, Cash gets its own balance here and a number to write down with your words. Savings stays the same in both apps.
+- **Going back to one Cash wallet.** If you no longer use Cash in the other app, open Settings, then "Stop using this Cash number". Cash goes back on your 24 words, and any cash already there shows up.
 
 ### Changed
 
-- **Restoring a wallet asks a question first:** whether another app or phone still uses the words. If so, Garner sets the phone up with a device code instead.
-- **If you already use Garner, it asks the same question once,** the next time you add, send or claim cash. If another app does use your words, Cash pauses, and Garner shows you how to move to a device code without losing anything. You can always reclaim cash and move it to Savings, and Savings isn't affected.
+- **If you already use Garner, it asks the same question once,** the next time you add, send or claim cash. If you use Cash in another app too, Garner asks you to move what's here to Savings before Cash gets its own balance.
+- **Two servers from the start.** New and restored wallets now use both public servers, node1.electuary.xyz and electuary.ruxit.tech, which are run by different people. Garner compares them to catch one that lies, and carries on if one is down. Both see your internet address, but never which payments are yours. Wallets already in Garner keep their own list. To add the second server, open Settings, then Servers.
+- **A simpler restore screen.** The block number to start from is now under Advanced.
 - **Built on scruple-mint 0.2.0,** which keeps device codes apart from each other and from your words.
 - **Quicker start for new wallets.** Garner is now built on Electuary 0.5.2, which has newer checkpoints built in, so a new wallet's first sync skips another 2,000 blocks.
 

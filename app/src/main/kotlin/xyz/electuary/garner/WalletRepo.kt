@@ -120,15 +120,35 @@ class WalletRepo(context: Context) {
 
     val notifies: Boolean get() = checks != Checks.OFF
 
-    /** Whether another app uses this wallet's words, as far as the owner has said. */
-    var words: WordsUse
-        get() = WordsUse.entries.find { it.name == settings.getString("words", null) } ?: WordsUse.UNKNOWN
-        set(use) = settings.edit().putString("words", use.name).apply()
+    /** Whether another app uses this wallet's words for Cash, as far as the owner has said. */
+    val words: WordsUse
+        get() = WordsUse.entries.find { it.name == settings.getString("words", null) }
+            // Useless without its number, so Garner asks again.
+            ?.takeUnless { it == WordsUse.ELSEWHERE && settings.getLong("cashNumber", 0) == 0L }
+            ?: WordsUse.UNKNOWN
+
+    /** The number Cash runs on, if it has a wallet of its own. It can't be found again from the words. */
+    val cashNumber: Long? get() = settings.getLong("cashNumber", 0).takeIf { words == WordsUse.ELSEWHERE }
+
+    /** Stored at once: Cash must never open on the wrong keys because Garner stopped here. */
+    fun keepCashOnWords() = settle(WordsUse.ONLY_HERE, null)
+
+    fun keepCashOn(number: Long) = settle(WordsUse.ELSEWHERE, number)
+
+    private fun settle(use: WordsUse, number: Long?) {
+        val edit = settings.edit().putString("words", use.name)
+        if (number != null) edit.putLong("cashNumber", number)
+        check(edit.commit()) { "Garner couldn't save that. Check the device has space left." }
+    }
+
+    /** The number to suggest for Cash. The same one each time, in case it's been written down already. */
+    fun offerCashNumber(): Long = settings.getLong("offeredNumber", 0).takeIf { it > 0 }
+        ?: randomNumber().also { settings.edit().putLong("offeredNumber", it).commit() }
 
     /** Whether Garner made this wallet's words itself, so no other wallet can have made device codes from them. */
     val madeHere: Boolean get() = settings.getBoolean("madeHere", false)
 
-    /** This phone's number if its wallet runs on a device code, or null if it has the words. */
+    /** This device's number if its wallet runs on a device code, or null if it has the words. */
     val device: Long? get() = settings.getLong("device", 0).takeIf { it > 0 }
 
     /** Null while there's no wallet. */
@@ -144,7 +164,7 @@ class WalletRepo(context: Context) {
         get() = Network.valueOf(settings.getString("network", Network.MAINNET.name)!!)
 
     var servers: List<String>
-        get() = settings.getString("servers", DEFAULT_SERVER)!!.lines()
+        get() = settings.getString("servers", null)?.lines() ?: PUBLIC_SERVERS
         set(urls) {
             require(urls.isNotEmpty()) { "The wallet needs at least one server. Add another before you remove this one." }
             settings.edit().putString("servers", urls.joinToString("\n")).apply()
@@ -186,16 +206,16 @@ class WalletRepo(context: Context) {
 
     /**
      * Store a wallet: a new one if [madeHere], or one from words or a device code the owner typed,
-     * in the form [tidySecret] gives. The owner has said nothing else uses them. Call [askOwner]
-     * first.
+     * in the form [tidySecret] gives. Only typed words might be in use elsewhere, so those are asked
+     * about later. Call [askOwner] first.
      */
     suspend fun add(phrase: ByteArray, network: Network, birthday: ULong?, madeHere: Boolean = false) = withContext(Dispatchers.Default) {
         val new = Wallet.create(phrase, network, birthday)
         val device = if (isDeviceCode(phrase)) deviceCodeNumber(phrase).toLong() else 0
         phrases.store(phrase)
-        val server = if (network == Network.DEVNET) DEVNET_SERVER else DEFAULT_SERVER
-        settings.edit().putString("network", network.name).putString("servers", server)
-            .putString("words", WordsUse.ONLY_HERE.name).putBoolean("madeHere", madeHere).putLong("device", device)
+        val start = if (network == Network.DEVNET) listOf(DEVNET_SERVER) else PUBLIC_SERVERS
+        settings.edit().putString("network", network.name).putString("servers", start.joinToString("\n"))
+            .putString("words", (if (madeHere || device > 0) WordsUse.ONLY_HERE else WordsUse.UNKNOWN).name).putBoolean("madeHere", madeHere).putLong("device", device)
             .commit()
         wallet = new
         save()
@@ -204,7 +224,7 @@ class WalletRepo(context: Context) {
         startSync().invokeOnCompletion { new.lock() }
     }
 
-    /** Remove the wallet from this phone. Only its words or device code can bring it back. */
+    /** Remove the wallet from this device. Only its words or device code can bring it back. */
     suspend fun remove() {
         nextSync?.cancel()
         sync?.cancelAndJoin()
@@ -415,7 +435,8 @@ class WalletRepo(context: Context) {
     private fun share(done: Long, total: Long) = if (total > 0) done.toFloat() / total else null
 
     companion object {
-        const val DEFAULT_SERVER = "https://node1.electuary.xyz"
+        /** Where a wallet starts: two servers run by different people, so one can catch the other lying. */
+        val PUBLIC_SERVERS = listOf("https://node1.electuary.xyz", "https://electuary.ruxit.tech")
         const val DEVNET_SERVER = "http://127.0.0.1:8750"
     }
 }

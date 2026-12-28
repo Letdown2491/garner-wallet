@@ -16,6 +16,7 @@ import money.scruple.ecash.MeltState
 import money.scruple.ecash.MintQuoteState
 import money.scruple.ecash.ScrupleError
 import money.scruple.ecash.ScrupleNetwork
+import money.scruple.ecash.ScrupleSubSeed
 import money.scruple.ecash.ScrupleToken
 import money.scruple.ecash.ScrupleWallet
 import money.scruple.ecash.SubSeedSlotStatus
@@ -94,7 +95,7 @@ data class CashPayment(
     }
 }
 
-/** What the screens show of the Cash pocket. It's kept on the phone, so it shows while the wallet is locked. */
+/** What the screens show of the Cash pocket. It's kept on the device, so it shows while the wallet is locked. */
 data class CashView(
     val grains: ULong = 0uL,
     val cap: ULong = DEFAULT_CAP,
@@ -102,14 +103,17 @@ data class CashView(
     val payments: List<CashPayment> = emptyList(),
     /** The devices this wallet has made codes for. */
     val devices: List<Device> = emptyList(),
-    /** Whether the number to give the next device is known. It isn't after a restore, until the owner says. */
-    val numbered: Boolean = false,
 ) {
     val unclaimed get() = payments.filter { it.state == CashPayment.State.UNCLAIMED }
     val waiting get() = payments.filter { it.state == CashPayment.State.WAITING }
 
     /** Moves to Cash the mint has accepted, which need the owner to claim. */
     val ready get() = payments.filter { it.state == CashPayment.State.READY }
+
+    /** Whether everything here is finished with, so Cash can switch to another wallet. */
+    val finished get() = grains < LEFTOVER && payments.all {
+        it.settled && it.state !in setOf(CashPayment.State.UNCLAIMED, CashPayment.State.WAITING, CashPayment.State.READY)
+    }
 
     /**
      * Money between the pockets: it has left one and isn't in the other yet. It's still the
@@ -124,11 +128,18 @@ data class CashView(
         .put("grains", grains.toString()).put("cap", cap.toString())
         .put("mint", mint?.let { JSONObject().put("url", it.url).put("id", it.id).put("threshold", it.threshold).put("guardians", it.guardians).put("names", JSONArray(it.names)) })
         .put("payments", JSONArray(payments.map(CashPayment::toJson)))
-        .put("devices", JSONArray(devices.map(Device::toJson))).put("numbered", numbered)
+        .put("devices", JSONArray(devices.map(Device::toJson)))
 
     companion object {
         /** Mints are unaudited, so the pocket holds little to start with. 0.5 XSL. */
         const val DEFAULT_CAP = 50_000_000uL
+
+        /**
+         * Less than this may stay behind when Cash switches wallets. Mints charge a fee and have a
+         * minimum for moving cash to Savings, about 10,000 grains together, so the last of it can't
+         * always be moved.
+         */
+        const val LEFTOVER = 20_000uL
 
         fun fromJson(o: JSONObject): CashView {
             val mint = o.optJSONObject("mint")?.let { m ->
@@ -143,7 +154,6 @@ data class CashView(
                 mint = mint,
                 payments = (0 until list.length()).map { CashPayment.fromJson(list.getJSONObject(it)) },
                 devices = (0 until devices.length()).map { Device.fromJson(devices.getJSONObject(it)) },
-                numbered = o.optBoolean("numbered"),
             )
         }
     }
@@ -173,19 +183,21 @@ const val NOTE_LIMIT = 140
 /**
  * Whether Garner will talk to a mint at [url]. The ecash library makes its own connections, which
  * Android's rule against unencrypted traffic doesn't reach, so Garner checks: https, or plain http
- * only to the phone itself for testing.
+ * only to the device itself for testing.
  */
 fun isSafeMint(url: String): Boolean =
     url.startsWith("https://") || url.startsWith("http://127.0.0.1:") || url == "http://127.0.0.1"
 
 /**
- * The Cash pocket: ecash held by a mint, on the same 24 words or device code as Savings. The ecash
- * wallet's file holds that secret, so it opens only for one action at a time, after the owner has
- * unlocked it, and closes straight after. The file also keeps the list of devices this wallet has
- * made codes for, whether or not there's any cash.
+ * The Cash pocket: ecash held by a mint. It runs on the same 24 words or device code as Savings,
+ * unless another app uses the words for Cash too. Then it has a wallet of its own, made from the
+ * words and the Cash number, in a second file. The files hold those secrets, so they open only for
+ * one action at a time, after the owner has unlocked them, and close straight after. The first file
+ * also keeps the list of devices this wallet has made codes for, whether or not there's any cash.
  */
 class Cash(context: Context, private val savings: WalletRepo) {
-    private val dir = File(context.filesDir, "cash")
+    private val mainDir = File(context.filesDir, "cash")
+    private val ownDir = File(context.filesDir, "cash-own")
     private val file = AtomicFile(File(context.filesDir, "cash.json"))
     private val busy = Mutex()
 
@@ -274,65 +286,67 @@ class Cash(context: Context, private val savings: WalletRepo) {
     /**
      * Open the ecash wallet for as long as [block] runs. Call [askOwner] first: this reads the
      * phrase. Anything left half done, such as a move whose deposit has confirmed since, finishes
-     * first, unless [finish] is false because the block has nothing to do with cash.
+     * first. It opens the wallet for Cash [number], or the main one if that's null.
      */
-    private suspend fun <T> opened(finish: Boolean = true, block: suspend (ScrupleWallet, ByteArray) -> T): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> opened(number: Long? = savings.cashNumber, block: suspend (ScrupleWallet, ByteArray) -> T): T =
+        open(number, { if (it.state.value.hasPendingOperations) runCatching { it.recoverPending() }; finishMoves(it) }, block) { rememberCash(it) }
+
+    /** Open the main wallet to look after the list of devices. Cash may be in the other one, so this leaves it be. */
+    private suspend fun <T> withDevices(block: suspend (ScrupleWallet) -> T): T =
+        open(null, {}, { wallet, _ -> block(wallet) }) { rememberDevices(it) }
+
+    private suspend fun <T> open(
+        number: Long?,
+        before: suspend (ScrupleWallet) -> Unit,
+        block: suspend (ScrupleWallet, ByteArray) -> T,
+        after: suspend (ScrupleWallet) -> Unit,
+    ): T = withContext(Dispatchers.IO) {
         busy.withLock {
             // Read once: the key only works for a few seconds after the owner unlocks it, and
             // talking to the mint can take longer than that.
             val phrase = savings.phrases.read()
+            var secret = phrase
             try {
-                // The file is encrypted with a key made from the words, so opening it needs them too.
-                val key = fileKey(phrase)
+                val dir = if (number == null) mainDir else ownDir
+                if (number != null) secret = explain { ScrupleSubSeed.deriveFromMnemonic(String(phrase), number) }.toByteArray()
+                // The file is encrypted with a key made from its secret, so opening it needs the words too.
+                val key = fileKey(secret)
                 val wallet = explain {
                     if (ScrupleWallet.exists(dir)) {
                         ScrupleWallet.open(dir, network, key)
                     } else {
                         dir.mkdirs()
                         val cap = Grains.of(shown.value.cap)
-                        if (isDeviceCode(phrase)) {
-                            ScrupleWallet.fromSubSeed(dir, network, String(phrase), key, cap)
+                        if (isDeviceCode(secret)) {
+                            ScrupleWallet.fromSubSeed(dir, network, String(secret), key, cap)
                         } else {
-                            ScrupleWallet.fromMnemonic(dir, network, String(phrase), key, cap)
+                            ScrupleWallet.fromMnemonic(dir, network, String(secret), key, cap)
                         }
                     }
                 }
                 try {
                     // The library can't tell that Garner made these words, so it takes them for restored
                     // ones, whose device numbers might be in use already.
-                    if (savings.madeHere && !wallet.isSubSeedAllocationConfirmed()) wallet.confirmNextSubSeedIndex(1)
-                    if (finish) {
-                        if (wallet.state.value.hasPendingOperations) runCatching { wallet.recoverPending() }
-                        finishMoves(wallet)
-                    }
+                    if (number == null && savings.madeHere && !wallet.isSubSeedAllocationConfirmed()) wallet.confirmNextSubSeedIndex(1)
+                    before(wallet)
                     block(wallet, phrase)
                 } finally {
-                    runCatching { remember(wallet) }
+                    runCatching { after(wallet) }
                     wallet.close()
                 }
             } finally {
+                secret.fill(0)
                 phrase.fill(0)
             }
         }
     }
 
     /** Keep what the screens need, so they can show it while the wallet is closed. */
-    private suspend fun remember(wallet: ScrupleWallet) {
+    private suspend fun rememberCash(wallet: ScrupleWallet) {
         val snap = wallet.refresh()
         val fed: FederationSummary? = snap.primaryFederation
-        val devices = wallet.provisionedSubSeeds().map {
-            val state = when (it.status) {
-                SubSeedSlotStatus.ACTIVE -> Device.State.IN_USE
-                SubSeedSlotStatus.RETIRED -> Device.State.RETIRED
-                SubSeedSlotStatus.COMPROMISED -> Device.State.LOST
-            }
-            Device(it.subseedIndex, it.label, state)
-        }
-        val numbered = wallet.isSubSeedAllocationConfirmed()
         change { shown ->
             shown.copy(
-                devices = devices,
-                numbered = numbered,
                 grains = snap.totalUnspent.toULong(),
                 cap = fed?.softBalanceCap?.toULong() ?: shown.cap,
                 mint = fed?.let {
@@ -350,6 +364,13 @@ class Cash(context: Context, private val savings: WalletRepo) {
                 },
             )
         }
+    }
+
+    private suspend fun rememberDevices(wallet: ScrupleWallet) {
+        val devices = wallet.provisionedSubSeeds().map {
+            Device(it.subseedIndex, it.createdUnix, it.status == SubSeedSlotStatus.ACTIVE, it.label == FOUND)
+        }
+        change { it.copy(devices = devices) }
     }
 
     /** Join [url]'s mint if the wallet hasn't joined one, so there's somewhere to keep the cash. */
@@ -494,43 +515,138 @@ class Cash(context: Context, private val savings: WalletRepo) {
     }
 
     /**
-     * Give the next device a number and make its code. Its wallet shares no keys with this one, so
-     * the two can be used at once. Call [askOwner] first.
+     * Give Cash a wallet of its own, so it can't clash with another app's on the same words. The
+     * cash in the main wallet has to be dealt with first, as this one can't spend it. Call
+     * [askOwner] first.
      */
-    suspend fun addDevice(name: String): DeviceCode = opened(finish = false) { wallet, _ ->
-        val made = explain { wallet.provisionNextSubSeed(PaymentLink.clean(name, DEVICE_NAME_LIMIT)) }
-        DeviceCode(made.subseedIndex, made.label, made.token)
+    suspend fun startOwn(number: Long) {
+        finishMain(number)
+        switchTo(number)
     }
 
     /**
-     * After a restore, take the owner's word for the [highest] device number in use, so no number is
-     * given out twice. Those devices are listed again, and their codes can be shown. Call [askOwner]
-     * first.
+     * Look for cash from before a restore, in the wallet for [number]. Garner only switches to it if
+     * there's some, since a mistyped number opens an empty wallet. Call [askOwner] first.
      */
-    suspend fun startNumbers(highest: Long) = opened(finish = false) { wallet, _ ->
-        // Listed first: if this stops halfway, the number still isn't confirmed and Garner asks again.
-        val known = wallet.provisionedSubSeeds().map { it.subseedIndex }.toSet()
-        for (number in 1..highest) if (number !in known) explain { wallet.deriveSubSeedToken(number) }
-        explain { wallet.confirmNextSubSeedIndex(highest + 1) }
+    suspend fun findOwn(number: Long, mint: String? = suggestedMint): Boolean {
+        finishMain(number)
+        if (mint == null) return false
+        val before = shown.value
+        ownDir.deleteRecursively()
+        var found = false
+        try {
+            opened(number) { wallet, _ ->
+                joinAndRestore(wallet, mint)
+                found = wallet.refresh().totalUnspent.toULong() > 0uL
+                // Inside, so nothing else can open Cash between finding it and switching to it.
+                if (found) savings.keepCashOn(number)
+            }
+        } finally {
+            if (!found) {
+                ownDir.deleteRecursively()
+                joinedUrl = null
+                change { it.copy(grains = before.grains, cap = before.cap, mint = before.mint) }
+            }
+        }
+        return found
+    }
+
+    /**
+     * Put Cash back on the words, and look for any cash they hold. Garner switches only once the
+     * mint has answered, since the words' keys may have been used elsewhere in the meantime. Call
+     * [askOwner] first.
+     */
+    suspend fun stopOwn() {
+        checkNotNull(savings.cashNumber) { "Cash is on your 24 words already." }
+        finish("Take back any cash that nobody claimed and move the rest to Savings. Once it arrives, try this again.")
+        val before = shown.value
+        val url = joinedUrl
+        var switched = false
+        try {
+            opened(null) { wallet, _ ->
+                val mint = before.mint?.url ?: suggestedMint
+                if (wallet.state.value.hasJoinedFederations) {
+                    explain { wallet.restoreFederation() }
+                } else if (mint != null) {
+                    joinAndRestore(wallet, mint)
+                }
+                savings.keepCashOnWords()
+                switched = true
+            }
+        } finally {
+            if (!switched) {
+                joinedUrl = url
+                change { it.copy(grains = before.grains, cap = before.cap, mint = before.mint) }
+            }
+        }
+        // Any leftover can still be reached: the words and the number make the same wallet again.
+        ownDir.deleteRecursively()
+    }
+
+    /** Check that Cash can switch from the main wallet to the one for [number]. */
+    private suspend fun finishMain(number: Long) {
+        // Switching clears the way for a new wallet, which must never happen to one that's in use.
+        check(savings.cashNumber == null) { "Cash already has its own number." }
+        // It would open the same cash in two places.
+        check(shown.value.devices.none { it.number == number }) { "That number belongs to a device you’ve added. Your Cash number is a different one." }
+        finish("You already have Cash here from before. Take back any that nobody claimed and move the rest to Savings. Once it arrives, try this again.")
+    }
+
+    /** Check the wallet in use is finished with, or say [what] to do first. */
+    private suspend fun finish(what: String) {
+        // Moves that finished while the wallet was closed still need it opened once.
+        if (!shown.value.finished) opened { _, _ -> }
+        check(shown.value.finished) { what }
+    }
+
+    private fun switchTo(number: Long) {
+        ownDir.deleteRecursively()
+        savings.keepCashOn(number)
+        joinedUrl = null
+        change { it.copy(grains = 0uL, mint = null) }
+    }
+
+    /**
+     * Give another device a number and make its code. Its wallet shares no keys with this one, so
+     * the two can be used at once. Call [askOwner] first.
+     */
+    suspend fun addDevice(): DeviceCode = withDevices { wallet ->
+        // Nothing else has used words made here, so counting up is safe, and easier to recover.
+        if (savings.madeHere) {
+            val made = explain { wallet.provisionNextSubSeed() }
+            return@withDevices DeviceCode(made.subseedIndex, made.token)
+        }
+        val taken = wallet.provisionedSubSeeds().map { it.subseedIndex } + savings.cashNumber
+        val number = generateSequence { randomNumber() }.first { it !in taken }
+        DeviceCode(number, explain { wallet.deriveSubSeedToken(number) })
+    }
+
+    /** List a device from before a restore again, by its number. Call [askOwner] first. */
+    suspend fun findDevice(number: Long) = withDevices { wallet ->
+        // Its code would open the same cash in two places.
+        check(number != savings.cashNumber) { "That’s this device’s own Cash number." }
+        if (wallet.provisionedSubSeeds().any { it.subseedIndex == number }) return@withDevices
+        explain { wallet.setSubSeedStatus(number, SubSeedSlotStatus.ACTIVE, FOUND) }
         Unit
     }
 
     /** Show a device's code again. Call [askOwner] first. */
-    suspend fun deviceCode(device: Device): DeviceCode = opened(finish = false) { wallet, _ ->
-        DeviceCode(device.number, device.name, explain { wallet.deriveSubSeedToken(device.number) })
+    suspend fun deviceCode(device: Device): DeviceCode = withDevices { wallet ->
+        DeviceCode(device.number, explain { wallet.deriveSubSeedToken(device.number) })
     }
 
-    /** Mark a device as retired or lost, for good. Its number is never used again. Call [askOwner] first. */
-    suspend fun stopDevice(number: Long, lost: Boolean) = opened(finish = false) { wallet, _ ->
-        val status = if (lost) SubSeedSlotStatus.COMPROMISED else SubSeedSlotStatus.RETIRED
-        explain { wallet.setSubSeedStatus(number, status) }
+    /** Stop using a device, for good. Its number is never used again. Call [askOwner] first. */
+    suspend fun stopDevice(number: Long) = withDevices { wallet ->
+        explain { wallet.setSubSeedStatus(number, SubSeedSlotStatus.RETIRED) }
         Unit
     }
 
-    /** Forget the pocket on this phone, along with the Savings wallet. The words or device code bring both back. */
+    /** Forget the pocket on this device, along with the Savings wallet. The words or device code bring both back, with the Cash number if there is one. */
     fun remove() {
-        dir.deleteRecursively()
+        mainDir.deleteRecursively()
+        ownDir.deleteRecursively()
         file.delete()
+        joinedUrl = null
         shown.value = CashView()
     }
 
@@ -564,9 +680,12 @@ class Cash(context: Context, private val savings: WalletRepo) {
         /** The ecash library has no error of its own for this, and words it as if the guardians disagreed. */
         internal fun tooFewGuardians(problem: String) = "insufficient" in problem && "guardians" in problem
 
+        /** Marks a device in the encrypted file that was looked up after a restore. */
+        private const val FOUND = "found"
+
         const val DEFAULT_MINT = "https://scruple.grownostr.org"
 
-        /** The ecash file's password: made from the words, so only someone who has them can open it. */
+        /** The ecash file's password: made from the words or code it runs on, so only someone who has them can open it. */
         internal fun fileKey(phrase: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256")
             digest.update("garner-cash-file-v1".toByteArray())

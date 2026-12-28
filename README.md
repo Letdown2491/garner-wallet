@@ -11,12 +11,12 @@ Garner is a small Android wallet for [Scruple](https://scruple.money) that never
 
 ## Install it
 
-Garner needs Android 8.0 or newer and a phone with a 64-bit ARM processor.
+Garner needs Android 8.0 or newer and a device with a 64-bit ARM processor.
 
 <a href="https://zapstore.dev/apps/xyz.electuary.garner"><img src="https://zapstore.dev/public/get-it-on-zapstore.svg" alt="Get it on Zapstore" height="60"></a>
 
 1. Install Garner from [Zapstore](https://zapstore.dev/apps/xyz.electuary.garner), which also keeps it up to date. Or download the APK from the [latest release](https://github.com/Letdown2491/garner-wallet/releases/latest) on your phone and open it. Android will ask you to allow installing from your browser or file manager.
-2. Make a wallet, or restore one with the 24 words from Scruple's own wallets. If another phone or app will keep using those words, set Garner up with a device code from it instead.
+2. Make a wallet, or restore one with the 24 words from Scruple's own wallets. If you also use Cash with those words in another app, say so when Garner asks: Cash then gets its own balance here, and a number to write down with your words.
 3. Write down your recovery phrase and keep it somewhere safe, because nothing else can bring a wallet back.
 
 To check that the APK is genuine, run `apksigner verify --print-certs` on it. The signing certificate's SHA-256 should be `257c2c170e86a94312f2fd95c5d4960072eab7a8b84a562082b9c2a24dfadb86`.
@@ -24,12 +24,12 @@ To check that the APK is genuine, run `apksigner verify --print-certs` on it. Th
 ## What to copy
 
 - **`WalletRepo.kt`** holds the app's one `Wallet`. Everything that changes the wallet goes through it, so saving, syncing and paying never get in each other's way.
-- **`PhraseVault.kt`** encrypts the recovery phrase with a key from the phone's secure hardware, which only works just after the owner unlocks it.
+- **`PhraseVault.kt`** encrypts the recovery phrase with a key from the device's secure hardware, which only works just after the owner unlocks it.
 - **`Background.kt`** looks for payments as often as the owner chooses with the wallet locked, follows moves between pockets until they're ready, and follows a server's live stream while the app is open.
 - **`Scanner.kt`** reads QR codes with the camera.
 - **`PaymentLink.kt`** reads `scruple:` and `payto://scruple/` payment links, from other apps, QR codes or the clipboard. Opening one only fills in a payment for the owner to check.
-- **`Cash.kt`** is the Cash pocket: ecash held by a mint, through [scruple-mint](https://github.com/scruple-money/scruple-mint)'s library. It uses the same 24 words or device code as Savings, so it opens only for one action at a time after the owner unlocks it. `CashScreens.kt` is its interface.
-- **`Devices.kt`** reads device codes, the [SIP-0003](https://github.com/scruple-money/sips/blob/master/sip-0003.md) sub-seeds that give each extra phone or app its own wallet. `DeviceScreens.kt` asks whether the words are used elsewhere, sets a phone up with a code, and makes codes for others. `Cash.kt` keeps the list of devices, in the encrypted ecash file.
+- **`Cash.kt`** is the Cash pocket: ecash held by a mint, through [scruple-mint](https://github.com/scruple-money/scruple-mint)'s library. It runs on the same 24 words or device code as Savings, or on a wallet of its own when another app uses the words for Cash too. Either way, it opens only for one action at a time after the owner unlocks it. `CashScreens.kt` is its interface.
+- **`Devices.kt`** reads device codes, the [SIP-0003](https://github.com/scruple-money/sips/blob/master/sip-0003.md) sub-seeds that give each extra device its own wallet, and picks the numbers for new ones. `DeviceScreens.kt` asks whether the words are used for Cash elsewhere, and makes codes for other devices. `Cash.kt` keeps the list of devices, in the encrypted ecash file.
 - **`Denomination.kt`** shows and reads amounts in XSL or grains, and holds the smallest payment nodes will relay.
 - **`MainActivity.kt`, `Screens.kt` and `Theme.kt`** are the interface, in Jetpack Compose.
 

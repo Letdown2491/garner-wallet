@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.os.Build
 import android.os.PersistableBundle
+import android.text.format.DateUtils
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,22 +31,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import xyz.electuary.newWalletBirthday
 
 /** Copy something that can spend money. Android keeps it out of clipboard previews. */
 @Composable
-internal fun CopySecret(label: String, secret: String, modifier: Modifier = Modifier.fillMaxWidth(), look: Look = Look.MAIN) {
+internal fun CopySecret(label: String, secret: String, modifier: Modifier = Modifier.fillMaxWidth(), look: Look = Look.MAIN, text: String = "Copy") {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var copied by remember(secret) { mutableStateOf(false) }
-    Action(if (copied) "Copied" else "Copy", modifier, look) {
+    Action(if (copied) "Copied" else text, modifier, look) {
         scope.launch {
             val clip = ClipData.newPlainText(label, secret)
             if (Build.VERSION.SDK_INT >= 33) {
@@ -55,48 +62,81 @@ internal fun CopySecret(label: String, secret: String, modifier: Modifier = Modi
     }
 }
 
-/** Asked before any words are typed, so a phone that shouldn't have them never sees them. */
+/** A line that leads somewhere few people need to go. */
 @Composable
-internal fun AskBeforeRestore(model: AppModel, back: () -> Unit) = Page("Restore a wallet", back, {
-    Action("No, this phone replaces it") { model.show(Screen.RESTORE) }
-    Action("Yes, I’m adding this phone", look = Look.LINE) { model.show(Screen.USE_CODE) }
-}) {
-    Text("Is another app or phone still using this wallet’s words?", style = Type.heading)
-    Text("Two apps on the same 24 words can lose cash, even when you’re only receiving. An extra phone gets a device code instead of the words.", color = Palette.soft)
-    Text("If this phone replaces another, stop using the wallet there.", color = Palette.soft)
+internal fun Link(text: String, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 48.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(text, Modifier.weight(1f), style = Type.small.copy(fontSize = 14.sp), color = Palette.soft)
+    Icon(painterResource(R.drawable.forward), null, Modifier.size(18.dp), tint = Palette.soft)
 }
 
-/** Set this phone up with a code from the wallet that has the words. */
+/** A number to write down. */
 @Composable
-internal fun UseCode(model: AppModel, activity: FragmentActivity, back: () -> Unit) {
-    val (network, networkToggle) = rememberNetwork()
-    var birthday by rememberSaveable { mutableStateOf("") }
-    val block = readBlock(birthday)
-    val typed = remember(model.typedCode) { readDeviceCode(model.typedCode) }
-    Page("Use a device code", back, {
+internal fun Number(name: String, number: Long) = Column(
+    Modifier.fillMaxWidth().background(Palette.raised).border(1.dp, Palette.rule).padding(16.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    Text(name, style = Type.small, color = Palette.soft)
+    Text(showNumber(number), style = Type.title.copy(fontSize = 26.sp), maxLines = 1)
+}
+
+/** Asked once of a wallet whose words were typed in, the first time it uses cash. */
+@Composable
+internal fun AskAboutWords(model: AppModel) = Page("Cash", { model.leaveQuestion() }, {
+    Message(model.message)
+    Action("No, only here", enabled = !model.busy) { model.onlyHere() }
+    Action("Yes, in another app", look = Look.LINE, enabled = !model.busy) { model.ask(Asking.NEW_NUMBER) }
+}) {
+    Text("Do you use Cash with these words in another app?", style = Type.title.copy(lineHeight = 29.sp))
+    Text("If you do, Cash gets its own balance here so the two don’t mix. Savings is the same in both.", color = Palette.soft)
+    Link("I have a Cash number") { model.ask(Asking.OLD_NUMBER) }
+}
+
+/** Another app uses the words for Cash, so this one gets a wallet of its own. */
+@Composable
+internal fun NewCashNumber(model: AppModel, activity: FragmentActivity) {
+    val number = remember { model.repo.offerCashNumber() }
+    Page("Cash", { model.leaveQuestion() }, {
         Message(model.message)
-        Action("Set up this phone", enabled = typed is TypedCode.Good && (birthday.isBlank() || block != null) && !model.busy) {
-            model.useCode(activity, block, network)
-        }
+        Action("I’ve written it down", enabled = !model.busy) { model.useNumber(activity, number) }
     }) {
-        Text("Get the code from the wallet that has your 24 words. In Garner, it’s under Settings, Other devices.", color = Palette.soft)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Keyboards don't learn from password fields.
-            val secret = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password)
-            Field("Device code", model.typedCode, { model.typedCode = it }, "xslsubA…", lines = 4, keyboard = secret)
-            // Above the buttons, where the keyboard leaves room for it.
-            when (typed) {
-                is TypedCode.Empty -> {}
-                is TypedCode.Good -> Text("This phone will be Device ${typed.number}.", color = Palette.good)
-                is TypedCode.Bad -> Message(typed.problem)
-            }
-            PasteOrScan({ model.typedCode = it }) { model.show(Screen.SCAN_CODE) }
-        }
-        Text("This phone gets its own Savings and Cash, separate from the main wallet’s. Move money between them with ordinary payments.", color = Palette.soft)
-        Field("First block to check", birthday, { birthday = it }, "Leave empty if unsure", keyboard = KeyboardOptions(keyboardType = KeyboardType.Number))
-        Text("If the main wallet showed a block number with the code, it makes setting up faster.", style = Type.small, color = Palette.muted)
-        networkToggle()
+        Text("Cash has its own balance here", style = Type.title.copy(lineHeight = 29.sp))
+        Text("Your other app keeps its own. To move cash between them, send it to yourself.", color = Palette.soft)
+        Number("Cash number", number)
+        Text("Write this down with your 24 words. You’ll need both to get this Cash back on a new device.", color = Palette.soft)
     }
+}
+
+/** Get cash back after a restore, in the wallet its number opens. */
+@Composable
+internal fun OldCashNumber(model: AppModel, activity: FragmentActivity) {
+    var typed by rememberSaveable { mutableStateOf("") }
+    val number = readNumber(typed)
+    val empty = number != null && number == model.emptyNumber
+    Page("Cash number", { model.leaveQuestion() }, {
+        Message(model.message)
+        Action(if (model.busy) "Looking" else "Get my Cash back", enabled = number != null && !model.busy) { model.findCash(activity, number!!) }
+        if (empty) Action("Use this number anyway", look = Look.QUIET, enabled = !model.busy) { model.useNumber(activity, number) }
+    }) {
+        Field("Cash number", typed, { typed = it }, "Such as 2 481 903 746", keyboard = KeyboardOptions(keyboardType = KeyboardType.Number))
+        if (typed.isNotBlank() && number == null) Message("That isn’t a Cash number. They have up to ten digits.")
+        if (empty) Message("There’s no cash for this number${model.cash.suggestedMint?.let { " at ${host(it)}" }.orEmpty()}. Check it for a typo. If you spent it all or used another mint, use the number anyway.")
+        Text("It’s marked “Cash number” beside your 24 words. Don’t use a device number here: that device’s Cash would clash with this one.", color = Palette.soft)
+    }
+}
+
+/** In Settings: put Cash back on the words, once there's nothing left to move out. */
+@Composable
+internal fun StopNumber(model: AppModel, activity: FragmentActivity, number: Long, onCancel: () -> Unit) {
+    val pocket by model.cash.view.collectAsStateWithLifecycle()
+    if (!pocket.finished) {
+        Confirm("First take back any cash nobody claimed and move the rest to Savings. Once it arrives, come back here.", "Open Cash", !model.busy, onCancel) { model.show(Screen.CASH) }
+        return
+    }
+    val left = if (pocket.grains > 0uL) " The ${amount(pocket.grains, model.hidden, model.unit)} ${model.unit.label} still there is too little to move. It stays under number ${showNumber(number)}." else ""
+    Confirm("Only do this if no other app uses Cash with these words. Using both can lose money.$left", "Put Cash back on my words", !model.busy, onCancel) { model.stopNumber(activity) }
 }
 
 /** A code on screen, for another device to scan. It goes away after a minute. */
@@ -104,174 +144,111 @@ internal fun UseCode(model: AppModel, activity: FragmentActivity, back: () -> Un
 internal fun ShowCode(model: AppModel, back: () -> Unit) {
     val shown = model.shownCode ?: return
     LaunchedEffect(shown) {
-        delay(60_000)
+        delay(CODE_SHOWN_FOR)
         back()
     }
-    // A phone that runs on this code is showing its own.
+    // A device that runs on this code is showing its own.
     val own = model.repo.device != null
-    Page("Device ${shown.number}", back, {
-        CopySecret("Device code", shown.code, look = Look.LINE)
+    Page(if (own) "This device’s code" else if (model.codeIsNew) "New device" else "Its code", back, {
         Action("Done", onClick = back)
+        CopySecret("Device code", shown.code, look = Look.QUIET, text = "Copy instead")
     }) {
         Text(
-            if (own) "Anyone who has this code can spend what’s on this phone. Don’t photograph it or type it into a website."
-            else "On ${shown.name.ifEmpty { "the other device" }}, choose “Use a device code” and scan this. Use it on that device only: whoever has it can spend what’s there.",
+            if (own) "This sets this wallet up again on a new device. Use it on one device at a time."
+            else "On the other device, choose “Restore a wallet” and scan or paste this.",
             color = Palette.soft,
         )
-        QrCode(shown.code, "The device code as a QR code")
-        // Its first block is only true of a code that has never been used.
-        val block = newWalletBirthday(model.repo.network)
-        if (model.codeIsNew && block > 0uL) Text("First block to check: ${count(block)}. The other device will be ready sooner if you type it there.", color = Palette.soft)
-        Text(
-            (if (own) "The main wallet can show this code again too." else "You don’t need to write it down. This wallet can show it again.") +
-                " Scanning is safer than copying, as other apps might see what you copy.",
-            style = Type.small,
-            color = Palette.muted,
+        QrCode(shown.code, "The code as a QR code")
+        if (!own) Text(
+            buildAnnotatedString {
+                append("Write down device number ")
+                withStyle(SpanStyle(Palette.ink)) { append(showNumber(shown.number).replace(' ', '\u00a0')) }
+                append(" with your 24 words. You’d need both if you ever lost all your devices.")
+            },
+            color = Palette.soft,
         )
+        Text("Keep the code to yourself. Anyone who has it can spend that money.", style = Type.small, color = Palette.muted)
     }
+}
+
+private const val CODE_SHOWN_FOR = 60_000L
+
+@Composable
+internal fun AnotherDevice(model: AppModel, activity: FragmentActivity, back: () -> Unit) = Page("Another device", back, {
+    Message(model.message)
+    Action("Show a code", enabled = !model.busy) { model.addDevice(activity) }
+    Action("Devices you’ve added", look = Look.QUIET, enabled = !model.busy) { model.show(Screen.DEVICES) }
+}) {
+    Text("Set the other device up with a code instead of your 24 words.", color = Palette.soft)
+    Text("It gets its own balance, separate from this one. To move money between them, send a payment.", color = Palette.soft)
 }
 
 /** The devices this wallet has made codes for. */
 @Composable
 internal fun Devices(model: AppModel, activity: FragmentActivity, back: () -> Unit) {
     val pocket by model.cash.view.collectAsStateWithLifecycle()
-    if (!pocket.numbered && !model.repo.madeHere) return StartNumbers(model, activity, back)
-    Page("Other devices", back, {
+    Page("Your devices", back, {
         Message(model.message)
-        Toast(model)
-        Action("Add another device", enabled = !model.busy) { model.show(Screen.NEW_DEVICE) }
+        Action(if (pocket.devices.isEmpty()) "Add a device" else "Add another", enabled = !model.busy) { model.addDevice(activity) }
     }) {
-        Text("To use another phone or app, give it a device code instead of your 24 words. It gets its own Savings and Cash, and your words can recover it.", color = Palette.soft)
         Column {
-            for (device in pocket.devices) {
-                HorizontalDivider(color = Palette.rule)
-                Row(
-                    Modifier.fillMaxWidth().clickable { model.showDevice(device.number) }.heightIn(min = 68.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(device.title)
-                        Text(if (device.name.isEmpty()) about(device) else "Device ${device.number}, ${about(device).lowercase()}", style = Type.small, color = Palette.muted)
-                    }
-                    Icon(painterResource(R.drawable.forward), null, Modifier.size(18.dp))
-                }
+            // Newest first: the one just added is the one most likely wanted.
+            for (device in pocket.devices.sortedByDescending { it.added }) {
+                Setting(title(device), "Number ${showNumber(device.number)}" + if (device.inUse) "" else ". No longer used") { model.showDevice(device.number) }
             }
             if (pocket.devices.isEmpty()) {
                 HorizontalDivider(color = Palette.rule)
                 Text("None yet.", Modifier.padding(vertical = 14.dp), color = Palette.soft)
             }
         }
-        Text("Add devices from this wallet only. Two wallets adding them from the same words could give two devices the same number.", style = Type.small, color = Palette.muted)
+        // A wallet made here has never been restored, so its list is complete.
+        if (!model.repo.madeHere) Link("Missing one from before you restored?") { model.show(Screen.FIND_DEVICE) }
     }
 }
 
-private fun about(device: Device): String = when (device.state) {
-    Device.State.IN_USE -> "In use"
-    Device.State.RETIRED -> "No longer used"
-    Device.State.LOST -> "Lost"
-}
-
-/** After a restore, Garner can't know which numbers are taken, so the owner has to say. */
+/** A device's name in the list: when it was added, since Garner knows nothing else about it. */
 @Composable
-private fun StartNumbers(model: AppModel, activity: FragmentActivity, back: () -> Unit) {
-    var typed by rememberSaveable { mutableStateOf("") }
-    val highest = typed.trim().toLongOrNull()?.takeIf { it in 0..MOST_DEVICES }
-    Page("Other devices", back, {
-        Message(model.message)
-        Action("Continue", enabled = highest != null && !model.busy) { model.startNumbers(activity, highest!!) }
-    }) {
-        Text("Have these words already made codes for other devices?", style = Type.heading)
-        Text("Every device needs its own number, and Garner can’t tell which are taken. Check your other devices. In Garner, the number is in Settings.", color = Palette.soft)
-        Field("Highest device number so far", typed, { typed = it }, "0 if there are none", keyboard = KeyboardOptions(keyboardType = KeyboardType.Number))
-        if (typed.isNotBlank() && highest == null) Message("Type a number from 0 to $MOST_DEVICES.")
-        Text("If you’re not sure, choose a higher number. Skipping some does no harm, but using one twice can lose cash.", color = Palette.gold)
+private fun title(device: Device): String {
+    val at = device.added * 1000
+    val day = when {
+        DateUtils.isToday(at) -> "today"
+        DateUtils.isToday(at + DateUtils.DAY_IN_MILLIS) -> "yesterday"
+        else -> DateUtils.formatDateTime(LocalContext.current, at, DateUtils.FORMAT_SHOW_DATE)
     }
-}
-
-@Composable
-internal fun NewDevice(model: AppModel, activity: FragmentActivity, back: () -> Unit) {
-    var name by rememberSaveable { mutableStateOf("") }
-    Page("Add another device", back, {
-        Message(model.message)
-        Action("Make its code", enabled = !model.busy) { model.addDevice(activity, name) }
-    }) {
-        Field("Name", name, { if (it.length <= DEVICE_NAME_LIMIT) name = it }, "Tablet, old phone")
-        Text("Garner makes a code for the other device to scan. It can run Garner, or any wallet that takes codes starting with xslsubA.", color = Palette.soft)
-    }
+    return if (device.found) "Found $day" else "Added $day"
 }
 
 @Composable
 internal fun DeviceDetails(model: AppModel, activity: FragmentActivity, back: () -> Unit) {
     val pocket by model.cash.view.collectAsStateWithLifecycle()
     val device = pocket.devices.find { it.number == model.device } ?: return
-    var sure by rememberSaveable { mutableStateOf<String?>(null) }
-    Page(device.title, back, {
-        Message(model.message)
-        Toast(model)
-        if (device.state == Device.State.IN_USE) Action("Show its code", look = Look.LINE, enabled = !model.busy) { model.showCode(activity, device) }
-    }) {
-        Column {
-            Line("Number", "${device.number}")
-            Line("State", about(device))
-        }
-        if (device.state != Device.State.IN_USE) {
-            Text("This number won’t be used again. Your 24 words can still recover anything left on it, in a wallet that restores devices by number.", color = Palette.soft)
+    var sure by rememberSaveable { mutableStateOf(false) }
+    Page(title(device), back, { Message(model.message) }) {
+        Line("Number", showNumber(device.number))
+        if (!device.inUse) {
+            Text("You’ve stopped using this device, so Garner won’t show its code.", color = Palette.soft)
             return@Page
         }
-        Text("If it’s gone, get its money out first. Set another phone up with its code, and send everything from there to this wallet.", color = Palette.soft)
         Column {
-            Setting("I’ve stopped using it", "Its money is out, and the device is wiped") { sure = "retired" }
-            if (sure == "retired") Confirm("Garner won’t show this code again.", "Stop using it", !model.busy, { sure = null }) { model.stopDevice(activity, device, lost = false) }
-            Setting("It’s lost or stolen", "Whoever has it might spend from it", Palette.warning) { sure = "lost" }
-            if (sure == "lost") Confirm("Have you moved its money out? This can’t lock the other device, and Garner won’t show its code again.", "Mark it as lost", !model.busy, { sure = null }) { model.stopDevice(activity, device, lost = true) }
+            Setting("Show its code again", "To set it up again") { model.showCode(activity, device) }
+            Setting("Stop using this device", "If it’s sold, broken or lost", Palette.warning) { sure = true }
+            if (sure) Confirm("Have you moved its money out? This can’t lock the other device, and Garner won’t show its code again.", "Stop using it", !model.busy, { sure = false }) { model.stopDevice(activity, device) }
         }
+        Text("Lost it? Set up another device with its code first, and send the money back to yourself.", style = Type.small, color = Palette.muted)
     }
 }
 
-/** Asked once of wallets from before Garner asked at the start. */
+/** List a device again that was added before a restore. */
 @Composable
-internal fun AskAboutWords(model: AppModel) = Page("Before you go on", { model.dismissQuestion() }, {
-    Action("Only Garner uses them") { model.answer(WordsUse.ONLY_HERE) }
-    Action("Another app uses them too", look = Look.LINE) { model.answer(WordsUse.ELSEWHERE) }
-}) {
-    Text("Does another app or phone use the same 24 words?", style = Type.heading)
-    Text("Two apps on the same words can lose cash, even when you’re only receiving. Garner can’t tell, so it has to ask. You’ll only see this once.", color = Palette.soft)
-    Text("An old phone or an app you’ve stopped using doesn’t count, as long as you never open that wallet again.", style = Type.small, color = Palette.muted)
-}
-
-/** How to get from shared words to a device code without losing anything. */
-@Composable
-internal fun SharedWords(model: AppModel, view: WalletView, back: () -> Unit) {
-    val pocket by model.cash.view.collectAsStateWithLifecycle()
-    val unclaimed = pocket.unclaimed.size
-    val unit = model.unit
-    Page("Cash is paused", back, {
+internal fun FindDevice(model: AppModel, activity: FragmentActivity, back: () -> Unit) {
+    var typed by rememberSaveable { mutableStateOf("") }
+    val number = readNumber(typed)
+    Page("Find a device", back, {
         Message(model.message)
-        if (pocket.grains > 0uL) Action("Move to Savings", enabled = !model.busy) { model.startMove(false) }
-        Action("Only Garner uses the words now", look = Look.LINE, enabled = !model.busy) { model.answer(WordsUse.ONLY_HERE) }
+        Action("Find it", enabled = number != null && !model.busy) { model.findDevice(activity, number!!) }
     }) {
-        Text("Another app uses the same 24 words, so new cash here could be lost. Savings is safe and works as usual.", color = Palette.soft)
-        Text("To use Cash on this phone, give it its own device code:", style = Type.heading)
-        Step(1, "Reclaim cash nobody has claimed", if (unclaimed == 0) "Done" else "$unclaimed to reclaim, in Cash", unclaimed == 0)
-        val moving = pocket.moving > 0uL
-        val left = when {
-            pocket.grains > 0uL -> "${amount(pocket.grains, model.hidden, unit)} ${unit.label} left in Cash"
-            moving -> "On its way. Wait for it to arrive"
-            else -> "Done"
-        }
-        Step(2, "Move all your cash to Savings", left, pocket.grains == 0uL && !moving)
-        Step(3, "Make a device code in the other app", "If it can’t make one, keep cash in that app only")
-        Step(4, "Remove the wallet here, in Settings", "Your savings stay with the 24 words, in the other app")
-        Step(5, "Set Garner up again with the code", "Choose “Use a device code”")
-        if (view.pending.isNotEmpty()) Text("A payment from Savings hasn’t confirmed yet. Wait for it before you remove the wallet.", color = Palette.gold)
-    }
-}
-
-@Composable
-private fun Step(number: Int, what: String, detail: String, done: Boolean = false) = Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-    Text("$number", style = Type.strong, color = if (done) Palette.good else Palette.gold)
-    Column {
-        Text(what)
-        Text(detail, style = Type.small, color = if (done) Palette.good else Palette.muted)
+        Field("Device number", typed, { typed = it }, "Such as 2 481 903 747", keyboard = KeyboardOptions(keyboardType = KeyboardType.Number))
+        if (typed.isNotBlank() && number == null) Message("That isn’t a device number. They have up to ten digits.")
+        Text("It’s in that device’s Settings. You only need this to get its code again. If the device still works, there’s nothing to do.", color = Palette.soft)
     }
 }

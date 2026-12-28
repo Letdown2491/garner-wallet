@@ -1,37 +1,56 @@
 package xyz.electuary.garner
 
+import java.security.SecureRandom
 import org.json.JSONObject
 import xyz.electuary.WalletException
 import xyz.electuary.deviceCodeNumber
 
-/** Whether the wallet's words are used anywhere but here. Cash is only safe if they aren't. */
+/** Whether the wallet's words are used for Cash anywhere but here. Two apps with Cash on the same words can lose it. */
 enum class WordsUse {
-    /** Wallets from before 0.4.0 were never asked. */
+    /** Restored from words, and not asked yet. Garner asks before the first use of Cash. */
     UNKNOWN,
+
+    /** Cash runs on the words themselves. */
     ONLY_HERE,
+
+    /** Cash runs on a wallet of its own, made from the words and the Cash number. */
     ELSEWHERE,
 }
 
 /** Another device this wallet has made a code for. Its code isn't kept here: the words make it again. */
-data class Device(val number: Long, val name: String, val state: State) {
-    enum class State { IN_USE, RETIRED, LOST }
-
-    val title get() = name.ifEmpty { "Device $number" }
-
-    fun toJson(): JSONObject = JSONObject().put("number", number).put("name", name).put("state", state.name)
+data class Device(
+    val number: Long,
+    /** When it was added here, in seconds since 1970. */
+    val added: Long,
+    val inUse: Boolean = true,
+    /** Whether it was added before a restore, and looked up again by its number. */
+    val found: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject().put("number", number).put("added", added).put("inUse", inUse).put("found", found)
 
     companion object {
-        fun fromJson(o: JSONObject) = Device(o.getLong("number"), o.getString("name"), State.valueOf(o.getString("state")))
+        fun fromJson(o: JSONObject) = Device(o.getLong("number"), o.optLong("added"), o.optBoolean("inUse", true), o.optBoolean("found"))
     }
 }
 
 /** A device's code, which can spend everything on that device. */
-class DeviceCode(val number: Long, val name: String, val code: String)
+class DeviceCode(val number: Long, val code: String)
 
-const val DEVICE_NAME_LIMIT = 40
+private const val HIGHEST_NUMBER = 0xFFFF_FFFFL
 
-/** The most devices Garner lists again after a restore. */
-const val MOST_DEVICES = 100L
+/**
+ * A number for a wallet made from words that may have been used elsewhere, where nobody can say
+ * which numbers are taken. Picked from over three billion, so two apps won't pick the same one.
+ * Always ten digits, so a missing one shows.
+ */
+fun randomNumber(random: SecureRandom = SecureRandom()): Long =
+    1_000_000_000L + (random.nextDouble() * (HIGHEST_NUMBER - 1_000_000_000L + 1)).toLong()
+
+/** A Cash or device number in groups of three, which are easier to copy by hand. */
+fun showNumber(number: Long): String = number.toString().reversed().chunked(3).joinToString(" ").reversed()
+
+/** A Cash or device number as someone typed it, or null if it can't be one. */
+fun readNumber(typed: String): Long? = readBlock(typed)?.takeIf { it in 1uL..HIGHEST_NUMBER.toULong() }?.toLong()
 
 /** Whether [text] is meant as a device code, even a damaged one, rather than words. */
 fun looksLikeDeviceCode(text: String): Boolean = text.trim().startsWith("xslsub", ignoreCase = true)
@@ -50,22 +69,19 @@ fun isDeviceCode(secret: ByteArray): Boolean {
 fun tidySecret(typed: String): String =
     if (looksLikeDeviceCode(typed)) typed.trim() else typed.trim().lowercase().split(Regex("\\s+")).joinToString(" ")
 
-/** What's in the device code box: nothing yet, a good code's number, or what's wrong with it. */
+/** What's in the restore box: words or nothing yet, a good device code, or a code with something wrong. */
 sealed interface TypedCode {
-    data object Empty : TypedCode
+    data object NotACode : TypedCode
     data class Good(val number: Long) : TypedCode
     data class Bad(val problem: String) : TypedCode
 }
 
-/** Read a typed or pasted device code. Words are refused: an extra device must never keep them. */
+/** Read a typed or pasted device code. */
 fun readDeviceCode(typed: String): TypedCode = when {
-    typed.isBlank() -> TypedCode.Empty
-    !looksLikeDeviceCode(typed) && typed.trim().contains(Regex("\\s")) ->
-        TypedCode.Bad("Those look like recovery words. Don’t type them here: get a device code from the wallet that has them.")
-    !looksLikeDeviceCode(typed) -> TypedCode.Bad("That isn’t a device code. They start with xslsubA.")
+    !looksLikeDeviceCode(typed) -> TypedCode.NotACode
     else -> try {
         TypedCode.Good(deviceCodeNumber(typed.trim().toByteArray()).toLong())
     } catch (e: WalletException) {
-        TypedCode.Bad("That device code is damaged or incomplete. Scan it, or copy all of it again.")
+        TypedCode.Bad("That code is damaged or incomplete. Scan it, or copy all of it again.")
     }
 }

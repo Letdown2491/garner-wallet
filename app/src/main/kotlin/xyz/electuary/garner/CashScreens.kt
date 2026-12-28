@@ -101,7 +101,7 @@ private fun waiting(view: WalletView): String? = when {
 @Composable
 internal fun Pockets(model: AppModel, view: WalletView, pocket: CashView) =
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Pocket("Cash", pocket.grains, null, model, Modifier.weight(1f)) { model.show(Screen.CASH) }
+        Pocket("Cash", pocket.grains, null, model, Modifier.weight(1f)) { model.openCash() }
         Pocket("Savings", savings(view), waiting(view), model, Modifier.weight(1f)) { model.show(Screen.SAVINGS) }
     }
 
@@ -195,13 +195,12 @@ internal fun Toast(model: AppModel) {
 internal fun CashDetails(model: AppModel, activity: FragmentActivity, back: () -> Unit) {
     val pocket by model.cash.view.collectAsStateWithLifecycle()
     val mint = pocket.mint
-    val paused = model.repo.words == WordsUse.ELSEWHERE
     Page("Cash", back, {
         Message(model.message)
         Toast(model)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Action("Add from Savings", Modifier.weight(1f), Look.LINE, !model.busy && !paused) { model.startMove(true) }
-            Action("Send cash", Modifier.weight(1f), enabled = !model.busy && !paused && pocket.grains > 0uL) { model.show(Screen.SEND_CASH) }
+            Action("Add from Savings", Modifier.weight(1f), Look.LINE, !model.busy) { model.startMove(true) }
+            Action("Send cash", Modifier.weight(1f), enabled = !model.busy && pocket.grains > 0uL) { model.show(Screen.SEND_CASH) }
         }
         if (pocket.grains > 0uL) Action("Move to Savings", look = Look.QUIET, enabled = !model.busy) { model.startMove(false) }
     }) {
@@ -214,12 +213,6 @@ internal fun CashDetails(model: AppModel, activity: FragmentActivity, back: () -
                 style = Type.small,
                 color = Palette.soft,
             )
-            if (paused) Text(
-                "Paused, as another app uses the same words ›",
-                Modifier.clickable(onClickLabel = "Show what to do") { model.show(Screen.SHARED_WORDS) }.padding(vertical = 8.dp),
-                style = Type.small,
-                color = Palette.gold,
-            )
         }
         Column {
             for (p in pocket.payments) {
@@ -231,9 +224,9 @@ internal fun CashDetails(model: AppModel, activity: FragmentActivity, back: () -
             }
             if (pocket.payments.isEmpty()) {
                 HorizontalDivider(color = Palette.rule)
-                Text(if (paused) "Nothing here." else "Nothing yet. Add some from Savings.", Modifier.padding(vertical = 14.dp), color = Palette.soft)
-                if (mint == null && !paused && model.cash.suggestedMint != null) {
-                    Action(if (model.repo.device == null) "Used these words for cash before? Look for it" else "Used this device code for cash before? Look for it", look = Look.QUIET, enabled = !model.busy) { model.updateCash(activity) }
+                Text(if (pocket.grains > 0uL) "Payments you make here will show up here." else "Nothing yet. Add some from Savings.", Modifier.padding(vertical = 14.dp), color = Palette.soft)
+                if (mint == null && model.repo.cashNumber == null && model.cash.suggestedMint != null) {
+                    Action(if (model.repo.device == null) "Used these words for cash before? Look for it" else "Used this code for cash before? Look for it", look = Look.QUIET, enabled = !model.busy) { model.updateCash(activity) }
                 }
             }
         }
@@ -265,14 +258,17 @@ internal fun MintDetails(model: AppModel, activity: FragmentActivity, back: () -
             if (mint.names.isNotEmpty()) Text("Run by ${mint.names.joinToString(", ")}", style = Type.small, color = Palette.muted)
         } else if (suggested != null) {
             Text(host(suggested), style = Type.title)
-            Text("Garner starts with the mint Scruple’s Android wallet uses. Look for cash if you’ve used ${if (model.repo.device == null) "these words" else "this device code"} there.", color = Palette.soft)
+            Text("Garner starts with the mint Scruple’s Android wallet uses. Look for cash if you’ve used ${if (model.repo.device == null) "these words" else "this code"} there.", color = Palette.soft)
         } else {
             Field("Mint address", model.mintUrl, { model.mintUrl = it }, "https://", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
         }
         Text("A mint holds the coins behind your cash, and nobody has audited this one. Keep amounts small, and savings in Savings.", color = Palette.gold)
         Text(
-            if (model.repo.device == null) "Keep these words in one app. Two apps on the same words can lose cash, even when you’re only receiving. Add other phones and apps in Settings, under Other devices."
-            else "Keep this device code on this phone. Two phones on the same code can lose cash, even when you’re only receiving.",
+            when {
+                model.repo.device != null -> "Use this device’s code here only. Two devices with Cash on the same code can lose it."
+                model.repo.cashNumber != null -> "This Cash has its own number, so it can’t clash with your other app’s. You can see the number in Settings, with your 24 words."
+                else -> "Use Cash with these words here only. Two apps with Cash on the same words can lose it. To add another, choose “Use Cash on another device” in Settings."
+            },
             style = Type.small,
             color = Palette.muted,
         )

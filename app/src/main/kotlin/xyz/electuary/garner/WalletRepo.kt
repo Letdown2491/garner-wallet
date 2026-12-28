@@ -37,6 +37,7 @@ import xyz.electuary.StreamAction
 import xyz.electuary.SyncReport
 import xyz.electuary.Wallet
 import xyz.electuary.WalletException
+import xyz.electuary.deviceCodeNumber
 import xyz.electuary.feeRates
 
 /** What a sync is doing, and how much of it is done, from 0 to 1, if that's known. */
@@ -119,6 +120,17 @@ class WalletRepo(context: Context) {
 
     val notifies: Boolean get() = checks != Checks.OFF
 
+    /** Whether another app uses this wallet's words, as far as the owner has said. */
+    var words: WordsUse
+        get() = WordsUse.entries.find { it.name == settings.getString("words", null) } ?: WordsUse.UNKNOWN
+        set(use) = settings.edit().putString("words", use.name).apply()
+
+    /** Whether Garner made this wallet's words itself, so no other wallet can have made device codes from them. */
+    val madeHere: Boolean get() = settings.getBoolean("madeHere", false)
+
+    /** This phone's number if its wallet runs on a device code, or null if it has the words. */
+    val device: Long? get() = settings.getLong("device", 0).takeIf { it > 0 }
+
     /** Null while there's no wallet. */
     val view: StateFlow<WalletView?> get() = shown
     private val shown = MutableStateFlow<WalletView?>(null)
@@ -172,12 +184,19 @@ class WalletRepo(context: Context) {
 
     private fun connect(url: String) = HttpServer(url, allowUnencrypted = network == Network.DEVNET)
 
-    /** Store a new or restored wallet. Call [askOwner] first. */
-    suspend fun add(phrase: ByteArray, network: Network, birthday: ULong?) = withContext(Dispatchers.Default) {
+    /**
+     * Store a wallet: a new one if [madeHere], or one from words or a device code the owner typed,
+     * in the form [tidySecret] gives. The owner has said nothing else uses them. Call [askOwner]
+     * first.
+     */
+    suspend fun add(phrase: ByteArray, network: Network, birthday: ULong?, madeHere: Boolean = false) = withContext(Dispatchers.Default) {
         val new = Wallet.create(phrase, network, birthday)
+        val device = if (isDeviceCode(phrase)) deviceCodeNumber(phrase).toLong() else 0
         phrases.store(phrase)
         val server = if (network == Network.DEVNET) DEVNET_SERVER else DEFAULT_SERVER
-        settings.edit().putString("network", network.name).putString("servers", server).commit()
+        settings.edit().putString("network", network.name).putString("servers", server)
+            .putString("words", WordsUse.ONLY_HERE.name).putBoolean("madeHere", madeHere).putLong("device", device)
+            .commit()
         wallet = new
         save()
         refresh()
@@ -185,7 +204,7 @@ class WalletRepo(context: Context) {
         startSync().invokeOnCompletion { new.lock() }
     }
 
-    /** Remove the wallet from this phone. Only its recovery phrase can bring it back. */
+    /** Remove the wallet from this phone. Only its words or device code can bring it back. */
     suspend fun remove() {
         nextSync?.cancel()
         sync?.cancelAndJoin()

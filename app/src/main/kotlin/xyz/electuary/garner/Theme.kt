@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -197,11 +199,12 @@ fun Field(
 
 @Composable
 fun CheckRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit) =
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    // The whole row is the control, so tapping its words works too.
+    Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(
             checked,
-            onChange,
-            Modifier.offset(x = (-12).dp).size(48.dp).semantics { contentDescription = text },
+            null,
+            Modifier.offset(x = (-12).dp).size(48.dp),
             colors = CheckboxDefaults.colors(Palette.gold, Palette.muted, Palette.paper),
         )
         Text(text, Modifier.offset(x = (-8).dp))

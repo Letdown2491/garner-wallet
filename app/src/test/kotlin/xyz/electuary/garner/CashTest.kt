@@ -48,6 +48,14 @@ class CashTest {
         assertEquals(key, Cash.fileKey(words.toByteArray()))
         assertNotEquals(key, Cash.fileKey((words + " ").toByteArray()))
     }
+
+    @Test
+    fun `knows when too few guardians answered`() {
+        // Word for word from scruple-mint 0.2.0. If it changes, the owner sees the library's own words.
+        assertTrue(Cash.tooFewGuardians("Protocol error: insufficient distinct guardians agreeing on /v1/info policy, guardian IDs, and fee schedule (< threshold M)"))
+        assertTrue(Cash.tooFewGuardians("insufficient guardians responded to /v1/checkstate (2 < threshold 4)"))
+        assertFalse(Cash.tooFewGuardians("insufficient balance"))
+    }
 }
 
 class MoveRowsTest {

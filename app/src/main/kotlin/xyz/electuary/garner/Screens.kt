@@ -87,6 +87,13 @@ internal fun amount(grains: ULong, hidden: Boolean, unit: Denomination) = if (hi
 
 internal fun count(n: ULong): String = NumberFormat.getIntegerInstance().format(n.toLong())
 
+/** A block number as someone typed it. Garner shows them with separators, such as 6,000, so those are fine. */
+internal fun readBlock(typed: String): ULong? {
+    val digits = typed.filter { it.isLetterOrDigit() || it == '-' }
+    if (!digits.all(Char::isDigit)) return null
+    return digits.map { it.digitToInt() }.joinToString("").toULongOrNull()
+}
+
 internal fun host(url: String) = url.substringAfter("://")
 
 @Composable
@@ -94,12 +101,17 @@ fun App(model: AppModel, activity: FragmentActivity) {
     val wallet by model.repo.view.collectAsStateWithLifecycle()
     val parent = model.screen.parent
     val back = { if (parent != null) model.show(parent) }
-    BackHandler(parent != null, back)
+    BackHandler(parent != null && !model.asking, back)
+    BackHandler(model.asking) { model.dismissQuestion() }
     val view = wallet
     when {
         model.screen == Screen.NEW_PHRASE -> NewPhrase(model, activity, back)
+        model.screen == Screen.ASK_RESTORE -> AskBeforeRestore(model, back)
+        model.screen == Screen.USE_CODE -> UseCode(model, activity, back)
+        model.screen == Screen.SCAN_CODE -> Scanner(back, model::scannedCode)
         model.screen == Screen.RESTORE -> Restore(model, activity, back)
         view == null -> Welcome(model)
+        model.asking -> AskAboutWords(model)
         else -> when (model.screen) {
             Screen.RECEIVE -> Receive(model, view, back)
             Screen.SEND -> Send(model, view, activity, back)
@@ -109,6 +121,11 @@ fun App(model: AppModel, activity: FragmentActivity) {
             Screen.BUMP -> Bump(model, back)
             Screen.SETTINGS -> Settings(model, activity, back)
             Screen.PHRASE -> ShowPhrase(model, back)
+            Screen.OWN_CODE, Screen.DEVICE_CODE -> ShowCode(model, back)
+            Screen.DEVICES -> Devices(model, activity, back)
+            Screen.NEW_DEVICE -> NewDevice(model, activity, back)
+            Screen.DEVICE -> DeviceDetails(model, activity, back)
+            Screen.SHARED_WORDS -> SharedWords(model, view, back)
             Screen.CHECKS -> ChooseChecks(model, back)
             Screen.SERVERS -> Servers(model, back)
             Screen.ADD_SERVER -> AddServer(model, back)
@@ -129,7 +146,8 @@ fun App(model: AppModel, activity: FragmentActivity) {
 @Composable
 private fun Welcome(model: AppModel) = Page(null, actions = {
     Action("Make a new wallet") { model.show(Screen.NEW_PHRASE) }
-    Action("Restore a wallet", look = Look.LINE) { model.show(Screen.RESTORE) }
+    Action("Restore a wallet", look = Look.LINE) { model.show(Screen.ASK_RESTORE) }
+    Action("Use a device code", look = Look.QUIET) { model.show(Screen.USE_CODE) }
 }) {
     Spacer(Modifier.height(48.dp))
     Image(painterResource(R.drawable.mark), null, Modifier.size(72.dp))
@@ -144,7 +162,7 @@ private fun Welcome(model: AppModel) = Page(null, actions = {
 
 /** In test builds, a switch to the devnet on a connected computer. */
 @Composable
-private fun rememberNetwork(): Pair<Network, @Composable () -> Unit> {
+internal fun rememberNetwork(): Pair<Network, @Composable () -> Unit> {
     var devnet by rememberSaveable { mutableStateOf(false) }
     val toggle = @Composable {
         if (BuildConfig.TEST_CHAIN) CheckRow("Use the test chain on this computer", devnet) { devnet = it }
@@ -185,11 +203,12 @@ private fun Restore(model: AppModel, activity: FragmentActivity, back: () -> Uni
     // Not saveable: Android would write it to disk.
     var phrase by remember { mutableStateOf("") }
     var birthday by rememberSaveable { mutableStateOf("") }
-    val valid = birthday.isBlank() || birthday.trim().toULongOrNull() != null
+    val block = readBlock(birthday)
+    val valid = birthday.isBlank() || block != null
     Page("Restore a wallet", back, {
         Message(model.message)
         Action("Restore", enabled = phrase.isNotBlank() && valid && !model.busy) {
-            model.restore(activity, phrase, birthday.trim().toULongOrNull(), network)
+            model.restore(activity, phrase, block, network)
         }
     }) {
         // Keyboards don't learn from password fields.
@@ -641,7 +660,7 @@ internal fun Line(name: String, value: String, strong: Boolean = false) {
 }
 
 @Composable
-private fun Setting(name: String, detail: String, color: Color = Palette.ink, onClick: () -> Unit) {
+internal fun Setting(name: String, detail: String, color: Color = Palette.ink, onClick: () -> Unit) {
     HorizontalDivider(color = Palette.rule)
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 74.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -664,13 +683,21 @@ private fun Settings(model: AppModel, activity: FragmentActivity, back: () -> Un
         Column {
             val servers = model.repo.servers.size
             Setting("Servers", if (servers == 1) "1 in use. Two or more is safer" else "$servers in use") { model.show(Screen.SERVERS) }
-            Setting("Recovery phrase", "Show the 24 words again") { model.showPhrase(activity) }
+            val device = model.repo.device
+            if (device == null) {
+                Setting("Recovery phrase", "Show the 24 words again") { model.showPhrase(activity) }
+                val pocket by model.cash.view.collectAsStateWithLifecycle()
+                val inUse = pocket.devices.count { it.state == Device.State.IN_USE }
+                Setting("Other devices", if (inUse == 0) "Use another phone or app safely" else "$inUse in use") { model.openDevices() }
+            } else {
+                Setting("Device code", "This is Device $device. Show its code again") { model.showPhrase(activity) }
+            }
             val every = if (model.checks == Checks.OFF) "Off. Looks only while open" else model.checks.label
             Setting("Payment notifications", every) { model.show(Screen.CHECKS) }
             Setting("Check all blocks again", "If a payment seems to be missing") { sure = "rescan" }
             if (sure == "rescan") Confirm("Your balance will be wrong until it finishes.", "Check all blocks", !model.busy, { sure = null }) { model.rescan() }
             Setting("Remove this wallet", "From this phone only", Palette.warning) { sure = "remove" }
-            if (sure == "remove") Confirm("Only your 24 words can bring it back. Make sure you have them.", "Remove the wallet", !model.busy, { sure = null }) { model.remove() }
+            if (sure == "remove") Confirm(if (device == null) "Only your 24 words can bring it back. Make sure you have them." else "Only its device code can bring it back. The main wallet can show that again as Device $device.", "Remove the wallet", !model.busy, { sure = null }) { model.remove() }
         }
     }
 }
@@ -704,6 +731,7 @@ private fun ChooseChecks(model: AppModel, back: () -> Unit) = Page("Payment noti
 private fun ShowPhrase(model: AppModel, back: () -> Unit) = Page("Your recovery phrase", back) {
     Text("Anyone who has these words can spend your coins. Don’t photograph them or type them into a website.", color = Palette.soft)
     model.phrase?.let { Words(it) }
+    Text("To use another phone or app, don’t give it these words. Add it in Settings, under Other devices.", color = Palette.soft)
 }
 
 @Composable

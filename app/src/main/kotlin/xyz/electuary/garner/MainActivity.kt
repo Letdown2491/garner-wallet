@@ -40,7 +40,10 @@ import xyz.electuary.newWalletBirthday
 enum class Screen(val parent: Screen?) {
     HOME(null),
     NEW_PHRASE(HOME),
-    RESTORE(HOME),
+    ASK_RESTORE(HOME),
+    RESTORE(ASK_RESTORE),
+    USE_CODE(HOME),
+    SCAN_CODE(USE_CODE),
     RECEIVE(HOME),
     SEND(HOME),
     SCAN_ADDRESS(SEND),
@@ -49,6 +52,11 @@ enum class Screen(val parent: Screen?) {
     BUMP(PAYMENT),
     SETTINGS(HOME),
     PHRASE(SETTINGS),
+    OWN_CODE(SETTINGS),
+    DEVICES(SETTINGS),
+    NEW_DEVICE(DEVICES),
+    DEVICE(DEVICES),
+    DEVICE_CODE(DEVICES),
     CHECKS(SETTINGS),
     SERVERS(SETTINGS),
     ADD_SERVER(SERVERS),
@@ -61,6 +69,7 @@ enum class Screen(val parent: Screen?) {
     SEND_CASH(HOME),
     CASH_SENT(HOME),
     CLAIM(HOME),
+    SHARED_WORDS(CASH),
 }
 
 /** What has to outlive a rotation: the screen, what's typed, and work that's half done. */
@@ -114,6 +123,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     var mintUrl by mutableStateOf("")
 
+    /** The device code being typed, scanned or pasted to set this phone up. Never saved. */
+    var typedCode by mutableStateOf("")
+
+    /** A device code on screen. */
+    var shownCode by mutableStateOf<DeviceCode?>(null)
+        private set
+
+    /** Whether the code on screen was just made, so nothing can have been paid to it yet. */
+    var codeIsNew by mutableStateOf(false)
+        private set
+
+    /** The number of the device on the details screen. */
+    var device by mutableStateOf<Long?>(null)
+        private set
+
+    /** Whether to ask about the words before anything else. The screen underneath stays as it was. */
+    var asking by mutableStateOf(false)
+        private set
+    private var afterAnswer: Screen? = null
+
     /** A line saying something worked, which goes away by itself. */
     var toast by mutableStateOf<String?>(null)
         private set
@@ -164,6 +193,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         if (next != Screen.CASH_SENT) made = null
         if (next != Screen.CLAIM) claiming = null
+        if (next != Screen.USE_CODE && next != Screen.SCAN_CODE) typedCode = ""
+        if (next != Screen.DEVICE_CODE && next != Screen.OWN_CODE) shownCode = null
+        asking = false
         if (next == Screen.SERVERS) checkServers()
         if (next == Screen.ADD_SERVER && screen == Screen.SERVERS) {
             typeServer("")
@@ -199,13 +231,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun create(activity: FragmentActivity, network: Network) = act {
         val phrase = phrase ?: return@act
         if (protect(activity)) {
-            repo.add(phrase, network, newWalletBirthday(network))
+            repo.add(phrase, network, newWalletBirthday(network), madeHere = true)
             goTo(Screen.HOME)
         }
     }
 
     fun restore(activity: FragmentActivity, typed: String, birthday: ULong?, network: Network) = act {
-        val phrase = typed.toByteArray()
+        val phrase = tidySecret(typed).toByteArray()
         try {
             if (protect(activity)) {
                 repo.add(phrase, network, birthday)
@@ -216,18 +248,109 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun protect(activity: FragmentActivity): Boolean {
-        check(repo.phrases.canProtect()) {
-            "Set a screen lock on this phone first. It's what protects the recovery phrase."
-        }
-        return askOwner(activity, "Protect the recovery phrase")
+    /** Set this phone up as an extra device, with the code that's been typed. */
+    fun useCode(activity: FragmentActivity, birthday: ULong?, network: Network) {
+        if (readDeviceCode(typedCode) is TypedCode.Good) restore(activity, typedCode, birthday, network)
     }
 
-    fun showPhrase(activity: FragmentActivity) = act {
-        if (askOwner(activity, "Show the recovery phrase")) {
-            goTo(Screen.PHRASE)
-            phrase = repo.phrases.read()
+    fun scannedCode(text: String) {
+        show(Screen.USE_CODE)
+        typedCode = text.trim()
+    }
+
+    private suspend fun protect(activity: FragmentActivity): Boolean {
+        check(repo.phrases.canProtect()) {
+            "Set a screen lock on this phone first. It's what protects the wallet."
         }
+        return askOwner(activity, "Protect the wallet")
+    }
+
+    /** Show the words, or the device code if that's what this phone runs on. */
+    fun showPhrase(activity: FragmentActivity) = act {
+        val number = repo.device
+        if (!askOwner(activity, if (number == null) "Show the recovery phrase" else "Show the device code")) return@act
+        val secret = repo.phrases.read()
+        if (number == null) {
+            goTo(Screen.PHRASE)
+            phrase = secret
+        } else {
+            goTo(Screen.OWN_CODE)
+            showing(DeviceCode(number, "", String(secret)), new = false)
+            secret.fill(0)
+        }
+    }
+
+    private fun showing(code: DeviceCode, new: Boolean) {
+        shownCode = code
+        codeIsNew = new
+    }
+
+    /**
+     * Whether nothing else uses the words, so cash and device codes are safe. If the owner was never
+     * asked, this asks, and [then] is where a good answer leads. If something else does use them, it
+     * shows what to do about it.
+     */
+    private fun wordsAreOurs(then: Screen? = null): Boolean {
+        when (repo.words) {
+            WordsUse.ONLY_HERE -> return true
+            WordsUse.UNKNOWN -> {
+                message = null
+                afterAnswer = then
+                asking = true
+            }
+            WordsUse.ELSEWHERE -> show(Screen.SHARED_WORDS)
+        }
+        return false
+    }
+
+    fun answer(use: WordsUse) {
+        if (busy) return
+        repo.words = use
+        asking = false
+        when {
+            use == WordsUse.ELSEWHERE -> show(Screen.SHARED_WORDS)
+            screen == Screen.SHARED_WORDS -> show(Screen.CASH)
+            else -> afterAnswer?.let(::show)
+        }
+        afterAnswer = null
+    }
+
+    fun dismissQuestion() {
+        asking = false
+        afterAnswer = null
+    }
+
+    fun openDevices() {
+        if (wordsAreOurs(Screen.DEVICES)) show(Screen.DEVICES)
+    }
+
+    fun showDevice(number: Long) {
+        show(Screen.DEVICE)
+        device = number
+    }
+
+    fun startNumbers(activity: FragmentActivity, highest: Long) = act {
+        if (askOwner(activity, "Set up device numbers")) cash.startNumbers(highest)
+    }
+
+    fun addDevice(activity: FragmentActivity, name: String) = act {
+        if (askOwner(activity, "Make a device code")) {
+            val made = cash.addDevice(name)
+            goTo(Screen.DEVICE_CODE)
+            showing(made, new = true)
+        }
+    }
+
+    fun showCode(activity: FragmentActivity, device: Device) = act {
+        if (askOwner(activity, "Show the device code")) {
+            val code = cash.deviceCode(device)
+            goTo(Screen.DEVICE_CODE)
+            showing(code, new = false)
+        }
+    }
+
+    fun stopDevice(activity: FragmentActivity, device: Device, lost: Boolean) = act {
+        if (askOwner(activity, if (lost) "Mark it as lost" else "Stop using it")) cash.stopDevice(device.number, lost)
     }
 
     fun typeAddress(text: String) {
@@ -241,6 +364,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         readCashCode(text)?.let { code ->
             show(Screen.CLAIM)
             claiming = code
+            return
+        }
+        // A device code can spend money, so it doesn't belong in a box for addresses.
+        if (looksLikeDeviceCode(text)) {
+            show(Screen.SEND)
+            message = "That’s a device code, not an address. It sets up a wallet on another device."
             return
         }
         val link = try {
@@ -288,7 +417,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // app can't pass off an address as one the owner typed.
         if (!PaymentLink.isLink(link)) return
         val later = busy || repo.view.value == null ||
-            screen in setOf(Screen.NEW_PHRASE, Screen.RESTORE, Screen.REVIEW, Screen.BUMP)
+            asking || screen in setOf(Screen.NEW_PHRASE, Screen.RESTORE, Screen.REVIEW, Screen.BUMP, Screen.DEVICE_CODE)
         if (later) waiting = link else fresh(link)
     }
 
@@ -476,6 +605,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun sendCash(activity: FragmentActivity) = act {
+        if (!oursOrLeave()) return@act
         val grains = unit.parse(amount) ?: error("Type an amount.")
         if (askOwner(activity, "Make cash to send")) {
             val token = cash.send(grains, note.ifBlank { null })
@@ -486,6 +616,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun claim(activity: FragmentActivity) = act {
         val code = claiming ?: return@act
+        if (!oursOrLeave()) return@act
         if (askOwner(activity, "Claim cash")) {
             val got = cash.claim(code)
             goTo(Screen.HOME)
@@ -502,6 +633,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun move(activity: FragmentActivity) = act {
         val grains = unit.parse(amount) ?: error("Type an amount.")
+        // Moving cash out always works: it's how to stop sharing the words.
+        if (intoCash && !oursOrLeave()) return@act
         if (intoCash) {
             // Got before the fingerprint, as the phrase can only be read for a few seconds after.
             val rate = repo.rate(fee)
@@ -519,9 +652,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** [wordsAreOurs], from inside [act], which has to end before the screen can change. */
+    private fun oursOrLeave(): Boolean {
+        busy = false
+        return wordsAreOurs().also { busy = it }
+    }
+
     /** Finish moves that were waiting, and look at the mint again. */
     fun updateCash(activity: FragmentActivity) = act {
         val before = cash.view.value.grains
+        // Money already on its way in can still arrive.
+        if (cash.view.value.ready.isEmpty() && !oursOrLeave()) return@act
         if (askOwner(activity, "Add it to Cash")) {
             cash.update()
             val gained = cash.view.value.grains.let { if (it > before) it - before else 0uL }
@@ -537,11 +678,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Open Move, going the given way. */
     fun startMove(intoCash: Boolean) {
+        if (intoCash && !wordsAreOurs()) return
         show(Screen.MOVE)
         this.intoCash = intoCash
     }
 
     fun useMint(activity: FragmentActivity) = act {
+        if (!oursOrLeave()) return@act
         var url = mintUrl.trim()
         if (url.isEmpty()) error("Type the mint’s address.")
         if ("://" !in url) url = "https://$url"
@@ -553,9 +696,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Don't leave the words on screen for whoever opens the app next. */
+    /** Don't leave the words or a device code on screen for whoever opens the app next. */
     fun leave() {
-        if (screen == Screen.PHRASE) show(Screen.SETTINGS)
+        if (screen == Screen.PHRASE || screen == Screen.OWN_CODE) show(Screen.SETTINGS)
+        if (screen == Screen.DEVICE_CODE) show(Screen.DEVICES)
     }
 
     override fun onCleared() {

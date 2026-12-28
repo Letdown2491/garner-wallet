@@ -22,8 +22,8 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
- * Keeps the recovery phrase, encrypted with a key that never leaves the phone's secure hardware
- * and only works for a few seconds after the owner has unlocked it.
+ * Keeps the recovery phrase, or a device code in its place, encrypted with a key that never leaves
+ * the phone's secure hardware and only works for a few seconds after the owner has unlocked it.
  */
 class PhraseVault(private val context: Context) {
     private val file = AtomicFile(File(context.filesDir, "phrase"))

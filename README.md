@@ -1,6 +1,6 @@
 # Garner Wallet
 
-Garner is a small Android wallet for [Scruple](https://scruple.money) that never tells servers which addresses are yours. It's built on [Electuary](https://github.com/Letdown2491/electuary), and shows how to use Electuary's Kotlin library in an app. It makes or restores a wallet, syncs, shows the balance and payments, sends and receives, keeps a little Scruple ecash in a Cash pocket beside your savings, and lets people choose their servers. Nobody has independently audited it, so don't keep real savings in it.
+Garner is a small Android wallet for [Scruple](https://scruple.money) that never tells servers which addresses are yours. It's built on [Electuary](https://github.com/Letdown2491/electuary), and shows how to use Electuary's Kotlin library in an app. It makes or restores a wallet, syncs, shows the balance and payments, sends and receives, keeps a little Scruple ecash in a Cash pocket beside your savings, makes codes for setting up other devices safely, and lets people choose their servers. Nobody has independently audited it, so don't keep real savings in it.
 
 <p>
   <img src="docs/screenshots/garner-1-home.png" alt="Garner's home screen, with the total, the Cash and Savings pockets, the last 24 blocks and recent payments" width="200">
@@ -16,7 +16,7 @@ Garner needs Android 8.0 or newer and a phone with a 64-bit ARM processor.
 <a href="https://zapstore.dev/apps/xyz.electuary.garner"><img src="https://zapstore.dev/public/get-it-on-zapstore.svg" alt="Get it on Zapstore" height="60"></a>
 
 1. Install Garner from [Zapstore](https://zapstore.dev/apps/xyz.electuary.garner), which also keeps it up to date. Or download the APK from the [latest release](https://github.com/Letdown2491/garner-wallet/releases/latest) on your phone and open it. Android will ask you to allow installing from your browser or file manager.
-2. Make a wallet, or restore one with the same 24 words you use in Scruple's own wallets.
+2. Make a wallet, or restore one with the 24 words from Scruple's own wallets. If another phone or app will keep using those words, set Garner up with a device code from it instead.
 3. Write down your recovery phrase and keep it somewhere safe, because nothing else can bring a wallet back.
 
 To check that the APK is genuine, run `apksigner verify --print-certs` on it. The signing certificate's SHA-256 should be `257c2c170e86a94312f2fd95c5d4960072eab7a8b84a562082b9c2a24dfadb86`.
@@ -28,7 +28,8 @@ To check that the APK is genuine, run `apksigner verify --print-certs` on it. Th
 - **`Background.kt`** looks for payments as often as the owner chooses with the wallet locked, follows moves between pockets until they're ready, and follows a server's live stream while the app is open.
 - **`Scanner.kt`** reads QR codes with the camera.
 - **`PaymentLink.kt`** reads `scruple:` and `payto://scruple/` payment links, from other apps, QR codes or the clipboard. Opening one only fills in a payment for the owner to check.
-- **`Cash.kt`** is the Cash pocket: ecash held by a mint, through [scruple-mint](https://github.com/scruple-money/scruple-mint)'s library. It uses the same 24 words as Savings, as Scruple's own Android wallet does, so it opens only for one action at a time after the owner unlocks the phrase. `CashScreens.kt` is its interface.
+- **`Cash.kt`** is the Cash pocket: ecash held by a mint, through [scruple-mint](https://github.com/scruple-money/scruple-mint)'s library. It uses the same 24 words or device code as Savings, so it opens only for one action at a time after the owner unlocks it. `CashScreens.kt` is its interface.
+- **`Devices.kt`** reads device codes, the [SIP-0003](https://github.com/scruple-money/sips/blob/master/sip-0003.md) sub-seeds that give each extra phone or app its own wallet. `DeviceScreens.kt` asks whether the words are used elsewhere, sets a phone up with a code, and makes codes for others. `Cash.kt` keeps the list of devices, in the encrypted ecash file.
 - **`Denomination.kt`** shows and reads amounts in XSL or grains, and holds the smallest payment nodes will relay.
 - **`MainActivity.kt`, `Screens.kt` and `Theme.kt`** are the interface, in Jetpack Compose.
 
@@ -42,11 +43,12 @@ You need what [the library needs](https://github.com/Letdown2491/electuary/blob/
 git clone https://github.com/Letdown2491/electuary ../electuary
 git clone https://github.com/scruple-money/scruple-mint ../scruple-mint
 ../electuary/kotlin/generate.sh
+(cd ../scruple-mint && rustup target add aarch64-linux-android)  # it pins its own Rust version
 scripts/build-cash.sh
 ./gradlew installDebug
 ```
 
-CI builds the Electuary release and the scruple-mint commit named in `.github/workflows/ci.yml`, so check those out to build what CI builds. If either repository is somewhere else, add `-Pelectuary=PATH` or `-PscrupleMint=PATH`, and give `scripts/build-cash.sh` the path too.
+CI builds the versions of Electuary and scruple-mint named in `.github/workflows/ci.yml`, so check those out to build what CI builds. If either repository is somewhere else, add `-Pelectuary=PATH` or `-PscrupleMint=PATH`, and give `scripts/build-cash.sh` the path too.
 
 `installRelease` installs a build shrunk by R8, as a published app would be. It's signed with your debug key unless you add `-Psigning=FILE`, where the file gives the `storeFile` and `password` of a keystore whose key is called `garner`. Phones only accept updates signed with the same key, so keep a backup of it.
 

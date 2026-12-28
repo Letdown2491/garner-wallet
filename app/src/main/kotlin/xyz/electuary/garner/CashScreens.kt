@@ -1,10 +1,6 @@
 package xyz.electuary.garner
 
-import android.content.ClipData
-import android.content.ClipDescription
 import android.content.Intent
-import android.os.Build
-import android.os.PersistableBundle
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,15 +20,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -43,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import xyz.electuary.HistoryEntry
 
@@ -205,12 +195,13 @@ internal fun Toast(model: AppModel) {
 internal fun CashDetails(model: AppModel, activity: FragmentActivity, back: () -> Unit) {
     val pocket by model.cash.view.collectAsStateWithLifecycle()
     val mint = pocket.mint
+    val paused = model.repo.words == WordsUse.ELSEWHERE
     Page("Cash", back, {
         Message(model.message)
         Toast(model)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Action("Add from Savings", Modifier.weight(1f), Look.LINE, !model.busy) { model.startMove(true) }
-            Action("Send cash", Modifier.weight(1f), enabled = !model.busy && pocket.grains > 0uL) { model.show(Screen.SEND_CASH) }
+            Action("Add from Savings", Modifier.weight(1f), Look.LINE, !model.busy && !paused) { model.startMove(true) }
+            Action("Send cash", Modifier.weight(1f), enabled = !model.busy && !paused && pocket.grains > 0uL) { model.show(Screen.SEND_CASH) }
         }
         if (pocket.grains > 0uL) Action("Move to Savings", look = Look.QUIET, enabled = !model.busy) { model.startMove(false) }
     }) {
@@ -223,6 +214,12 @@ internal fun CashDetails(model: AppModel, activity: FragmentActivity, back: () -
                 style = Type.small,
                 color = Palette.soft,
             )
+            if (paused) Text(
+                "Paused, as another app uses the same words ›",
+                Modifier.clickable(onClickLabel = "Show what to do") { model.show(Screen.SHARED_WORDS) }.padding(vertical = 8.dp),
+                style = Type.small,
+                color = Palette.gold,
+            )
         }
         Column {
             for (p in pocket.payments) {
@@ -234,9 +231,9 @@ internal fun CashDetails(model: AppModel, activity: FragmentActivity, back: () -
             }
             if (pocket.payments.isEmpty()) {
                 HorizontalDivider(color = Palette.rule)
-                Text("Nothing yet. Add some from Savings.", Modifier.padding(vertical = 14.dp), color = Palette.soft)
-                if (mint == null && model.cash.suggestedMint != null) {
-                    Action("Used these words for cash before? Look for it", look = Look.QUIET, enabled = !model.busy) { model.updateCash(activity) }
+                Text(if (paused) "Nothing here." else "Nothing yet. Add some from Savings.", Modifier.padding(vertical = 14.dp), color = Palette.soft)
+                if (mint == null && !paused && model.cash.suggestedMint != null) {
+                    Action(if (model.repo.device == null) "Used these words for cash before? Look for it" else "Used this device code for cash before? Look for it", look = Look.QUIET, enabled = !model.busy) { model.updateCash(activity) }
                 }
             }
         }
@@ -268,12 +265,17 @@ internal fun MintDetails(model: AppModel, activity: FragmentActivity, back: () -
             if (mint.names.isNotEmpty()) Text("Run by ${mint.names.joinToString(", ")}", style = Type.small, color = Palette.muted)
         } else if (suggested != null) {
             Text(host(suggested), style = Type.title)
-            Text("Garner starts with the mint Scruple’s Android wallet uses. Look for cash if you’ve used these words there.", color = Palette.soft)
+            Text("Garner starts with the mint Scruple’s Android wallet uses. Look for cash if you’ve used ${if (model.repo.device == null) "these words" else "this device code"} there.", color = Palette.soft)
         } else {
             Field("Mint address", model.mintUrl, { model.mintUrl = it }, "https://", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
         }
         Text("A mint holds the coins behind your cash, and nobody has audited this one. Keep amounts small, and savings in Savings.", color = Palette.gold)
-        Text("Keep cash in only one app for these words. If two apps use the same words for cash, some of it can be lost, even when you’re only receiving.", style = Type.small, color = Palette.muted)
+        Text(
+            if (model.repo.device == null) "Keep these words in one app. Two apps on the same words can lose cash, even when you’re only receiving. Add other phones and apps in Settings, under Other devices."
+            else "Keep this device code on this phone. Two phones on the same code can lose cash, even when you’re only receiving.",
+            style = Type.small,
+            color = Palette.muted,
+        )
     }
 }
 
@@ -370,27 +372,15 @@ internal fun SendCash(model: AppModel, activity: FragmentActivity, back: () -> U
 @Composable
 internal fun CashSent(model: AppModel, back: () -> Unit) {
     val token = model.made ?: return
-    val clipboard = LocalClipboard.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var copied by remember(token) { mutableStateOf(false) }
     Page("Cash to hand over", back, {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Action("Share", Modifier.weight(1f), Look.LINE) {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, token)
                 context.startActivity(Intent.createChooser(send, null))
             }
-            Action(if (copied) "Copied" else "Copy", Modifier.weight(1f)) {
-                scope.launch {
-                    // Whoever has the code can claim it, so Android keeps it out of clipboard previews.
-                    val clip = ClipData.newPlainText("Scruple cash", token)
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-                    }
-                    clipboard.setClipEntry(ClipEntry(clip))
-                    copied = true
-                }
-            }
+            // Whoever has the code can claim it.
+            CopySecret("Scruple cash", token, Modifier.weight(1f))
         }
         Action("Done", look = Look.QUIET) { model.show(Screen.HOME) }
     }) {

@@ -4,10 +4,24 @@ Every release of Garner Wallet, newest first. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+
+- **Device codes, for using more than one phone or app.** Two apps on the same 24 words can lose cash. Now you can keep the words in one wallet, and give every other device its own code: open Settings, then Other devices, and scan the code on the other phone. Each device has its own Savings and Cash, and your words can recover them all.
+- **Setting up Garner with a device code.** On a new phone, choose "Use a device code" and scan or paste one from Garner, or from another wallet that makes codes starting with `xslsubA`.
+- **Marking a device as retired or lost,** so its number is never used again.
+
 ### Changed
 
-- **A clearer warning about sharing your words.** Garner used to say to spend cash from one app at a time. It now says to keep cash in only one app for each set of words, as two apps using the same words can lose some of it, even when you're only receiving.
+- **Restoring a wallet asks a question first:** whether another app or phone still uses the words. If so, Garner sets the phone up with a device code instead.
+- **If you already use Garner, it asks the same question once,** the next time you add, send or claim cash. If another app does use your words, Cash pauses, and Garner shows you how to move to a device code without losing anything. You can always reclaim cash and move it to Savings, and Savings isn't affected.
+- **Built on scruple-mint 0.2.0,** which keeps device codes apart from each other and from your words.
 - **Quicker start for new wallets.** Garner is now built on Electuary 0.5.2, which has newer checkpoints built in, so a new wallet's first sync skips another 2,000 blocks.
+
+### Fixed
+
+- **Typing a block number the way Garner shows it,** such as 6,000, no longer blocks restoring.
+- **A clearer message when the mint is slow.** If too few guardians answer in time, Garner says so, instead of saying they don't agree.
+- **Checkboxes respond to a tap on their words,** not only on the box.
 
 ## [0.3.0] - 2026-12-20
 

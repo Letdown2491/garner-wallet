@@ -14,9 +14,10 @@ description: |
 
   **What you can do**
 
-  - Make a new wallet, or restore one with the same 24 words you use in Scruple's own wallets.
+  - Make a new wallet, or restore one with the 24 words from Scruple's own wallets.
+  - Use more than one phone or app safely. Each extra device gets its own code to scan instead of your words, with its own savings and cash.
   - Pay and get paid with QR codes, choose a fee, and raise it later if a payment is stuck.
-  - Keep a little Scruple ecash in a Cash pocket, and send it to someone as a code with a note. It uses the same 24 words as Scruple's Android wallet, and needs your fingerprint for every action.
+  - Keep a little Scruple ecash in a Cash pocket, and send it to someone as a code with a note. It needs your fingerprint for every action.
   - Open `scruple:` payment links, and the "Open in wallet" buttons in Nostr apps. A link only fills in the payment, and you still check it and confirm.
   - Get a notification when a payment arrives. Choose how often Garner checks while it's closed, from every 15 minutes to once a day, or not at all.
   - Show amounts in XSL or grains, hide them with one tap, and choose your own servers.

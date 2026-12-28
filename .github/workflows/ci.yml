@@ -20,17 +20,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Letdown2491/electuary
-          # The release Garner is built on. Move it when Garner moves to a newer one.
-          ref: v0.5.2
+          # The commit Garner is built on. Move it to the v0.6.0 tag before Garner is released.
+          ref: 33cbd5dbf406bda982b53bcf601746aed8dc481b
           path: electuary
 
       - uses: actions/checkout@v7
         with:
           repository: scruple-money/scruple-mint
-          # The commit Garner's ecash is built on. scruple-mint has no release tags yet.
-          ref: e5d110f767152b6f9f623cbc5cfd0d077105ac23
+          # The release Garner's ecash is built on.
+          ref: v0.2.0
           path: scruple-mint
 
+      # scruple-mint pins its own Rust version in rust-toolchain.toml.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          targets: aarch64-linux-android
+
+      # Last, so everything else uses it.
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android

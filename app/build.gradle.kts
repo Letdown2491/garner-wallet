@@ -78,6 +78,11 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.7.0")
     implementation("androidx.camera:camera-view:1.7.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    constraints {
+        implementation("com.google.guava:guava:33.7.2-android") {
+            because("CameraX asks for a version affected by GHSA-xxph-c9ww-hj94")
+        }
+    }
 
     testImplementation("junit:junit:4.13.2")
     // Android's own org.json only works on a phone, so the tests use the original.

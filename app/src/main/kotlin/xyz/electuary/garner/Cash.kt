@@ -18,6 +18,7 @@ import money.scruple.ecash.ScrupleError
 import money.scruple.ecash.ScrupleNetwork
 import money.scruple.ecash.ScrupleToken
 import money.scruple.ecash.ScrupleWallet
+import money.scruple.ecash.SubSeedSlotStatus
 import money.scruple.ecash.TokenInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -99,6 +100,10 @@ data class CashView(
     val cap: ULong = DEFAULT_CAP,
     val mint: Mint? = null,
     val payments: List<CashPayment> = emptyList(),
+    /** The devices this wallet has made codes for. */
+    val devices: List<Device> = emptyList(),
+    /** Whether the number to give the next device is known. It isn't after a restore, until the owner says. */
+    val numbered: Boolean = false,
 ) {
     val unclaimed get() = payments.filter { it.state == CashPayment.State.UNCLAIMED }
     val waiting get() = payments.filter { it.state == CashPayment.State.WAITING }
@@ -119,6 +124,7 @@ data class CashView(
         .put("grains", grains.toString()).put("cap", cap.toString())
         .put("mint", mint?.let { JSONObject().put("url", it.url).put("id", it.id).put("threshold", it.threshold).put("guardians", it.guardians).put("names", JSONArray(it.names)) })
         .put("payments", JSONArray(payments.map(CashPayment::toJson)))
+        .put("devices", JSONArray(devices.map(Device::toJson))).put("numbered", numbered)
 
     companion object {
         /** Mints are unaudited, so the pocket holds little to start with. 0.5 XSL. */
@@ -130,11 +136,14 @@ data class CashView(
                 Mint(m.getString("url"), m.getString("id"), m.getInt("threshold"), m.getInt("guardians"), (0 until names.length()).map(names::getString))
             }
             val list = o.getJSONArray("payments")
+            val devices = o.optJSONArray("devices") ?: JSONArray()
             return CashView(
                 grains = o.getString("grains").toULong(),
                 cap = o.getString("cap").toULong(),
                 mint = mint,
                 payments = (0 until list.length()).map { CashPayment.fromJson(list.getJSONObject(it)) },
+                devices = (0 until devices.length()).map { Device.fromJson(devices.getJSONObject(it)) },
+                numbered = o.optBoolean("numbered"),
             )
         }
     }
@@ -170,9 +179,10 @@ fun isSafeMint(url: String): Boolean =
     url.startsWith("https://") || url.startsWith("http://127.0.0.1:") || url == "http://127.0.0.1"
 
 /**
- * The Cash pocket: ecash held by a mint, on the same 24 words as Savings, the way Scruple's own
- * Android wallet does it. The ecash wallet's file holds those words, so it opens only for one
- * action at a time, after the owner has unlocked the phrase, and closes straight after.
+ * The Cash pocket: ecash held by a mint, on the same 24 words or device code as Savings. The ecash
+ * wallet's file holds that secret, so it opens only for one action at a time, after the owner has
+ * unlocked it, and closes straight after. The file also keeps the list of devices this wallet has
+ * made codes for, whether or not there's any cash.
  */
 class Cash(context: Context, private val savings: WalletRepo) {
     private val dir = File(context.filesDir, "cash")
@@ -264,9 +274,9 @@ class Cash(context: Context, private val savings: WalletRepo) {
     /**
      * Open the ecash wallet for as long as [block] runs. Call [askOwner] first: this reads the
      * phrase. Anything left half done, such as a move whose deposit has confirmed since, finishes
-     * first.
+     * first, unless [finish] is false because the block has nothing to do with cash.
      */
-    private suspend fun <T> opened(block: suspend (ScrupleWallet, ByteArray) -> T): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> opened(finish: Boolean = true, block: suspend (ScrupleWallet, ByteArray) -> T): T = withContext(Dispatchers.IO) {
         busy.withLock {
             // Read once: the key only works for a few seconds after the owner unlocks it, and
             // talking to the mint can take longer than that.
@@ -279,12 +289,22 @@ class Cash(context: Context, private val savings: WalletRepo) {
                         ScrupleWallet.open(dir, network, key)
                     } else {
                         dir.mkdirs()
-                        ScrupleWallet.fromMnemonic(dir, network, String(phrase), key, Grains.of(shown.value.cap))
+                        val cap = Grains.of(shown.value.cap)
+                        if (isDeviceCode(phrase)) {
+                            ScrupleWallet.fromSubSeed(dir, network, String(phrase), key, cap)
+                        } else {
+                            ScrupleWallet.fromMnemonic(dir, network, String(phrase), key, cap)
+                        }
                     }
                 }
                 try {
-                    if (wallet.state.value.hasPendingOperations) runCatching { wallet.recoverPending() }
-                    finishMoves(wallet)
+                    // The library can't tell that Garner made these words, so it takes them for restored
+                    // ones, whose device numbers might be in use already.
+                    if (savings.madeHere && !wallet.isSubSeedAllocationConfirmed()) wallet.confirmNextSubSeedIndex(1)
+                    if (finish) {
+                        if (wallet.state.value.hasPendingOperations) runCatching { wallet.recoverPending() }
+                        finishMoves(wallet)
+                    }
                     block(wallet, phrase)
                 } finally {
                     runCatching { remember(wallet) }
@@ -300,8 +320,19 @@ class Cash(context: Context, private val savings: WalletRepo) {
     private suspend fun remember(wallet: ScrupleWallet) {
         val snap = wallet.refresh()
         val fed: FederationSummary? = snap.primaryFederation
+        val devices = wallet.provisionedSubSeeds().map {
+            val state = when (it.status) {
+                SubSeedSlotStatus.ACTIVE -> Device.State.IN_USE
+                SubSeedSlotStatus.RETIRED -> Device.State.RETIRED
+                SubSeedSlotStatus.COMPROMISED -> Device.State.LOST
+            }
+            Device(it.subseedIndex, it.label, state)
+        }
+        val numbered = wallet.isSubSeedAllocationConfirmed()
         change { shown ->
             shown.copy(
+                devices = devices,
+                numbered = numbered,
                 grains = snap.totalUnspent.toULong(),
                 cap = fed?.softBalanceCap?.toULong() ?: shown.cap,
                 mint = fed?.let {
@@ -328,8 +359,8 @@ class Cash(context: Context, private val savings: WalletRepo) {
     }
 
     /**
-     * Join the mint at [url], then look for cash these words already hold there, such as cash from
-     * Scruple's own Android wallet on the same words.
+     * Join the mint at [url], then look for cash these words or this device code already hold there,
+     * such as cash from before a restore.
      */
     private suspend fun joinAndRestore(wallet: ScrupleWallet, url: String) {
         if (!isSafeMint(url)) error("Garner only uses mints with an https address.")
@@ -462,7 +493,41 @@ class Cash(context: Context, private val savings: WalletRepo) {
         }
     }
 
-    /** Forget the pocket on this phone, along with the Savings wallet. The words bring both back. */
+    /**
+     * Give the next device a number and make its code. Its wallet shares no keys with this one, so
+     * the two can be used at once. Call [askOwner] first.
+     */
+    suspend fun addDevice(name: String): DeviceCode = opened(finish = false) { wallet, _ ->
+        val made = explain { wallet.provisionNextSubSeed(PaymentLink.clean(name, DEVICE_NAME_LIMIT)) }
+        DeviceCode(made.subseedIndex, made.label, made.token)
+    }
+
+    /**
+     * After a restore, take the owner's word for the [highest] device number in use, so no number is
+     * given out twice. Those devices are listed again, and their codes can be shown. Call [askOwner]
+     * first.
+     */
+    suspend fun startNumbers(highest: Long) = opened(finish = false) { wallet, _ ->
+        // Listed first: if this stops halfway, the number still isn't confirmed and Garner asks again.
+        val known = wallet.provisionedSubSeeds().map { it.subseedIndex }.toSet()
+        for (number in 1..highest) if (number !in known) explain { wallet.deriveSubSeedToken(number) }
+        explain { wallet.confirmNextSubSeedIndex(highest + 1) }
+        Unit
+    }
+
+    /** Show a device's code again. Call [askOwner] first. */
+    suspend fun deviceCode(device: Device): DeviceCode = opened(finish = false) { wallet, _ ->
+        DeviceCode(device.number, device.name, explain { wallet.deriveSubSeedToken(device.number) })
+    }
+
+    /** Mark a device as retired or lost, for good. Its number is never used again. Call [askOwner] first. */
+    suspend fun stopDevice(number: Long, lost: Boolean) = opened(finish = false) { wallet, _ ->
+        val status = if (lost) SubSeedSlotStatus.COMPROMISED else SubSeedSlotStatus.RETIRED
+        explain { wallet.setSubSeedStatus(number, status) }
+        Unit
+    }
+
+    /** Forget the pocket on this phone, along with the Savings wallet. The words or device code bring both back. */
     fun remove() {
         dir.deleteRecursively()
         file.delete()
@@ -483,14 +548,22 @@ class Cash(context: Context, private val savings: WalletRepo) {
             is ScrupleError.InsufficientBalance -> "There isn't enough cash for that, counting the mint's fee."
             is ScrupleError.SoftBalanceCapExceeded -> "That would put more in Cash than its limit. Move some to Savings first, or raise the limit."
             is ScrupleError.TransportError, is ScrupleError.Timeout -> "The mint didn't answer. Check your connection and try again."
+            is ScrupleError.WalletInUse -> "Cash is busy with something else. Try again in a moment."
             is ScrupleError.NetworkMismatch -> "That mint is on a different network from this wallet."
             is ScrupleError.InvalidFederation, is ScrupleError.InvalidAttestation -> "That mint's guardians didn't check out, so Garner won't use it."
-            else -> e.message
+            else -> if (tooFewGuardians(e.message.orEmpty())) {
+                "Too few of the mint's guardians answered in time. Try again in a moment."
+            } else {
+                e.message
+            }
         },
         e,
     )
 
     companion object {
+        /** The ecash library has no error of its own for this, and words it as if the guardians disagreed. */
+        internal fun tooFewGuardians(problem: String) = "insufficient" in problem && "guardians" in problem
+
         const val DEFAULT_MINT = "https://scruple.grownostr.org"
 
         /** The ecash file's password: made from the words, so only someone who has them can open it. */

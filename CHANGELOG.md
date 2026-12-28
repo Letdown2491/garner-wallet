@@ -7,6 +7,7 @@ Every release of Garner Wallet, newest first. The format follows [Keep a Changel
 ### Changed
 
 - **A clearer warning about sharing your words.** Garner used to say to spend cash from one app at a time. It now says to keep cash in only one app for each set of words, as two apps using the same words can lose some of it, even when you're only receiving.
+- **Quicker start for new wallets.** Garner is now built on Electuary 0.5.2, which has newer checkpoints built in, so a new wallet's first sync skips another 2,000 blocks.
 
 ## [0.3.0] - 2026-12-20
 

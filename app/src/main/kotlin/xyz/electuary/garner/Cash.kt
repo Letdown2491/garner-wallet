@@ -29,7 +29,15 @@ import xyz.electuary.SendAmount
 import xyz.electuary.WalletException
 
 /** The mint that holds the cash, as far as Garner last saw it. */
-data class Mint(val url: String, val id: String, val threshold: Int, val guardians: Int, val names: List<String>)
+data class Mint(
+    val url: String,
+    val id: String,
+    val threshold: Int,
+    val guardians: Int,
+    val names: List<String>,
+    /** Every guardian's address. Empty until the ecash wallet has been opened by 0.4.0 or later. */
+    val urls: List<String> = emptyList(),
+)
 
 /** One cash payment, kept by Garner since the mint keeps no history that's ours to read. */
 data class CashPayment(
@@ -126,7 +134,7 @@ data class CashView(
 
     fun toJson(): JSONObject = JSONObject()
         .put("grains", grains.toString()).put("cap", cap.toString())
-        .put("mint", mint?.let { JSONObject().put("url", it.url).put("id", it.id).put("threshold", it.threshold).put("guardians", it.guardians).put("names", JSONArray(it.names)) })
+        .put("mint", mint?.let { JSONObject().put("url", it.url).put("id", it.id).put("threshold", it.threshold).put("guardians", it.guardians).put("names", JSONArray(it.names)).put("urls", JSONArray(it.urls)) })
         .put("payments", JSONArray(payments.map(CashPayment::toJson)))
         .put("devices", JSONArray(devices.map(Device::toJson)))
 
@@ -144,7 +152,11 @@ data class CashView(
         fun fromJson(o: JSONObject): CashView {
             val mint = o.optJSONObject("mint")?.let { m ->
                 val names = m.getJSONArray("names")
-                Mint(m.getString("url"), m.getString("id"), m.getInt("threshold"), m.getInt("guardians"), (0 until names.length()).map(names::getString))
+                val urls = m.optJSONArray("urls") ?: JSONArray()
+                Mint(
+                    m.getString("url"), m.getString("id"), m.getInt("threshold"), m.getInt("guardians"),
+                    (0 until names.length()).map(names::getString), (0 until urls.length()).map(urls::getString),
+                )
             }
             val list = o.getJSONArray("payments")
             val devices = o.optJSONArray("devices") ?: JSONArray()
@@ -175,6 +187,18 @@ fun readCashCode(text: String): CashCode? {
         mintId = info.federationId,
         locked = !info.isBearerOnly,
     )
+}
+
+/**
+ * Why [code] can't be claimed into a pocket at [mint], or null if it can be tried. A code names one of
+ * its mint's guardians, rarely the one Garner uses, so only the ID tells mints apart. With no mint
+ * yet there's no ID to compare, and [Cash.claim] checks it once the mint has answered.
+ */
+fun whyNotClaim(code: CashCode, mint: Mint?): String? = when {
+    code.locked -> "This cash is locked to someone’s key. Garner can’t claim that yet."
+    mint != null && mint.id != code.mintId -> "This cash is from a mint Garner doesn’t use, so it can’t claim it yet."
+    !isSafeMint(code.mintUrl) -> "This cash is from a mint without an https address, so Garner won’t use it."
+    else -> null
 }
 
 /** Notes go inside the code, so they're kept short enough for the QR code to stay easy to scan. */
@@ -273,6 +297,30 @@ class Cash(context: Context, private val savings: WalletRepo) {
         return ready
     }
 
+    /**
+     * Ask the mint whether cash that was sent has been claimed, and mark what has. Like [track], it
+     * needs no keys. It doesn't hold up the wallet while it waits for the mint.
+     */
+    suspend fun checkClaims() = withContext(Dispatchers.IO) {
+        val mint = shown.value.mint ?: return@withContext
+        val codes = shown.value.unclaimed.mapNotNull { p ->
+            p.token?.let { token -> marksOf(token, mint.id).takeIf { it.isNotEmpty() }?.let { Triple(p.id, token, it) } }
+        }
+        // A few codes at a time, so a question never gets too long for the mint.
+        for (some in codes.chunked(16)) {
+            val spent = spentAt(mint, some.flatMap { it.third }.toSet(), some.flatMap { (_, token, marks) -> marks.flatMap { crowd(it, token) } })
+            // Reclaiming spends the code too, so what the mint said while the wallet was open could be about that.
+            if (!busy.tryLock()) return@withContext
+            try {
+                for ((id, _, marks) in some) {
+                    if (spent.containsAll(marks) && shown.value.unclaimed.any { it.id == id }) mark(id, CashPayment.State.DONE)
+                }
+            } finally {
+                busy.unlock()
+            }
+        }
+    }
+
     private val network: ScrupleNetwork
         get() = when (savings.network) {
             Network.MAINNET -> ScrupleNetwork.MAINNET
@@ -360,6 +408,7 @@ class Cash(context: Context, private val savings: WalletRepo) {
                         threshold = it.info.threshold,
                         guardians = it.info.guardiansTotal,
                         names = it.info.guardians.map { g -> g.name },
+                        urls = it.guardianUrls,
                     )
                 },
             )

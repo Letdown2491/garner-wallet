@@ -20,8 +20,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Letdown2491/electuary
-          # The commit Garner is built on. Move it to the v0.6.0 tag before Garner is released.
-          ref: 33cbd5dbf406bda982b53bcf601746aed8dc481b
+          # The release Garner is built on.
+          ref: v0.6.0
           path: electuary
 
       - uses: actions/checkout@v7

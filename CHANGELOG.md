@@ -2,13 +2,15 @@
 
 Every release of Garner Wallet, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-28
 
 ### Added
 
 - **Cash on more than one device.** Open Settings, then "Use Cash on another device", and scan the code it shows on the other one. That device gets its own balance, separate from yours, so the two can't clash. Your 24 words and the device's number can bring its money back.
 - **Restoring from a code.** "Restore a wallet" now takes either your 24 words or a code from another device, starting with `xslsubA`. The code can come from Garner or any other wallet that makes them.
 - **Cash beside another app on the same words.** Two apps with Cash on the same 24 words can lose it. If you restore a wallet, Garner asks once whether you use Cash with those words elsewhere. If you do, Cash gets its own balance here and a number to write down with your words. Savings stays the same in both apps.
+- **Seeing when cash is claimed.** Cash you sent now changes from "Not claimed yet" to "Claimed" by itself while Garner is open, and the code's own screen shows a tick. Garner believes it only when enough of the mint's guardians agree. It can't tell who claimed it.
+- **Showing a cash code again.** If nobody has claimed cash you sent, open Cash and tap "Show code" under it.
 - **Going back to one Cash wallet.** If you no longer use Cash in the other app, open Settings, then "Stop using this Cash number". Cash goes back on your 24 words, and any cash already there shows up.
 
 ### Changed
@@ -17,10 +19,11 @@ Every release of Garner Wallet, newest first. The format follows [Keep a Changel
 - **Two servers from the start.** New and restored wallets now use both public servers, node1.electuary.xyz and electuary.ruxit.tech, which are run by different people. Garner compares them to catch one that lies, and carries on if one is down. Both see your internet address, but never which payments are yours. Wallets already in Garner keep their own list. To add the second server, open Settings, then Servers.
 - **A simpler restore screen.** The block number to start from is now under Advanced.
 - **Built on scruple-mint 0.2.0,** which keeps device codes apart from each other and from your words.
-- **Quicker start for new wallets.** Garner is now built on Electuary 0.5.2, which has newer checkpoints built in, so a new wallet's first sync skips another 2,000 blocks.
+- **Quicker start for new wallets.** Garner is now built on Electuary 0.6.0, which has newer checkpoints built in than the version before, so a new wallet's first sync skips another 2,000 blocks.
 
 ### Fixed
 
+- **Claiming your first cash works.** If you had never used Cash, Garner refused cash from its own mint, saying it came from another one. The mint is run by several guardians with their own addresses, and Garner took one of those for a different mint.
 - **Typing a block number the way Garner shows it,** such as 6,000, no longer blocks restoring.
 - **A clearer message when the mint is slow.** If too few guardians answer in time, Garner says so, instead of saying they don't agree.
 - **Checkboxes respond to a tap on their words,** not only on the box.
@@ -82,6 +85,7 @@ The first public release.
 - **Locked away.** The recovery phrase is encrypted with a key from your phone's secure hardware, and needs your fingerprint or screen lock.
 - **Background checks.** Garner looks for payments every six hours while it's closed, and you can turn that off.
 
+[0.4.0]: https://github.com/Letdown2491/garner-wallet/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Letdown2491/garner-wallet/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/Letdown2491/garner-wallet/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Letdown2491/garner-wallet/compare/v0.2...v0.2.1

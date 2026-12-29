@@ -29,6 +29,7 @@ To check that the APK is genuine, run `apksigner verify --print-certs` on it. Th
 - **`Scanner.kt`** reads QR codes with the camera.
 - **`PaymentLink.kt`** reads `scruple:` and `payto://scruple/` payment links, from other apps, QR codes or the clipboard. Opening one only fills in a payment for the owner to check.
 - **`Cash.kt`** is the Cash pocket: ecash held by a mint, through [scruple-mint](https://github.com/scruple-money/scruple-mint)'s library. It runs on the same 24 words or device code as Savings, or on a wallet of its own when another app uses the words for Cash too. Either way, it opens only for one action at a time after the owner unlocks it. `CashScreens.kt` is its interface.
+- **`Claims.kt`** finds out whether cash you sent has been claimed, without any keys. It asks all of the mint's guardians, hides the real question among made-up ones, and believes the answer only when enough of them agree.
 - **`Devices.kt`** reads device codes, the [SIP-0003](https://github.com/scruple-money/sips/blob/master/sip-0003.md) sub-seeds that give each extra device its own wallet, and picks the numbers for new ones. `DeviceScreens.kt` asks whether the words are used for Cash elsewhere, and makes codes for other devices. `Cash.kt` keeps the list of devices, in the encrypted ecash file.
 - **`Denomination.kt`** shows and reads amounts in XSL or grains, and holds the smallest payment nodes will relay.
 - **`MainActivity.kt`, `Screens.kt` and `Theme.kt`** are the interface, in Jetpack Compose.

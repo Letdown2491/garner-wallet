@@ -24,6 +24,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -145,8 +147,16 @@ suspend fun followMoves(cash: Cash) {
     }
 }
 
+/** While the app is open, look for sent cash that's been claimed. More often while its code is on screen. */
+suspend fun followClaims(cash: Cash, showing: Flow<Boolean>) = showing.distinctUntilChanged().collectLatest { onScreen ->
+    while (true) {
+        if (cash.view.value.unclaimed.isNotEmpty()) cash.checkClaims()
+        delay(if (onScreen) 5_000 else 20_000)
+    }
+}
+
 // A redirect could send the wallet to a server nobody chose.
-private val http by lazy {
+internal val http by lazy {
     OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
 }
 

@@ -1,5 +1,8 @@
 package xyz.electuary.garner
 
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,13 +21,59 @@ class CashTest {
         val view = CashView(
             grains = 8_005_000uL,
             cap = 50_000_000uL,
-            mint = Mint("https://mint.example", "fed", 3, 4, listOf("Ann", "Bo")),
+            mint = Mint("https://mint.example", "fed", 3, 4, listOf("Ann", "Bo"), listOf("https://ann.example", "https://bo.example")),
             payments = listOf(sent, moved),
         )
         val back = CashView.fromJson(JSONObject(view.toJson().toString()))
         assertEquals(view, back)
         assertEquals(listOf(sent), back.unclaimed)
         assertEquals(listOf(moved), back.waiting)
+    }
+
+    @Test
+    fun `tells mints apart by ID and not by address`() {
+        // Codes name the mint's first guardian, whichever one the sender's wallet uses.
+        val code = CashCode("scashAxyz", 5_000uL, null, "https://scruple.satoshirouter.com", "fed", locked = false)
+        val mint = Mint(Cash.DEFAULT_MINT, "fed", 4, 5, emptyList())
+        assertEquals(null, whyNotClaim(code, null))
+        assertEquals(null, whyNotClaim(code, mint))
+        assertTrue("doesn’t use" in whyNotClaim(code.copy(mintUrl = Cash.DEFAULT_MINT, mintId = "other"), mint)!!)
+        assertTrue("locked" in whyNotClaim(code.copy(locked = true), mint)!!)
+        assertTrue("https" in whyNotClaim(code.copy(mintUrl = "http://mint.example"), mint)!!)
+    }
+
+    @Test
+    fun `hides the cash it asks about in the same crowd each time`() {
+        val mark = Mark(0, "ab".repeat(32))
+        val asked = crowd(mark, "scashAxyz")
+        assertEquals(32, asked.toSet().size)
+        assertTrue(mark in asked)
+        assertTrue(asked.all { it.tree == 0 && it.hex.length == 64 })
+        assertEquals(asked, asked.sortedBy { it.hex })
+        assertEquals(asked, crowd(mark, "scashAxyz"))
+        assertEquals(setOf(mark), asked.toSet() intersect crowd(mark, "scashAother").toSet())
+    }
+
+    @Test
+    fun `reads which cash is spent`() {
+        val marks = listOf("a", "b", "c", "d").map { Mark(0, it) }
+        assertEquals(setOf(marks[1], marks[3]), readSpent("""{"tree_id":0,"states":["UNSPENT","SPENT","PENDING","PRUNED"]}""", marks))
+        assertEquals(null, readSpent("""{"tree_id":0,"states":["SPENT"]}""", marks))
+        assertEquals(null, readSpent("<html>", marks))
+    }
+
+    @Test
+    fun `believes cash is spent only when enough guardians say so`() = runBlocking {
+        val mint = Mint("https://a", "fed", 4, 5, emptyList(), listOf("https://a", "https://b", "https://c", "https://d", "https://e"))
+        val mark = Mark(0, "ab")
+        suspend fun saidBy(mint: Mint, vararg liars: String) = spentAt(mint, setOf(mark), listOf(mark)) { url, _ -> if (url in liars) setOf(mark) else emptySet() }
+        assertEquals(emptySet<Mark>(), saidBy(mint, "https://a", "https://b", "https://c"))
+        assertEquals(setOf(mark), saidBy(mint, "https://a", "https://b", "https://c", "https://e"))
+        // One guardian listed twice, or a mint whose guardians aren't known yet, can't make it up.
+        assertEquals(emptySet<Mark>(), saidBy(mint.copy(urls = List(5) { "https://a" }), "https://a"))
+        assertEquals(emptySet<Mark>(), saidBy(mint.copy(urls = emptyList()), "https://a"))
+        // It doesn't wait for the last guardian once it's sure.
+        assertEquals(setOf(mark), withTimeout(2_000) { spentAt(mint, setOf(mark), listOf(mark)) { url, _ -> if (url == "https://b") awaitCancellation() else setOf(mark) } })
     }
 
     @Test

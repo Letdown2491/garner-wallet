@@ -15,6 +15,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
@@ -66,7 +67,7 @@ enum class Screen(val parent: Screen?) {
     SCAN_CASH(RECEIVE),
     MOVE(HOME),
     SEND_CASH(HOME),
-    CASH_SENT(HOME),
+    CASH_SENT(CASH),
     CLAIM(HOME),
 }
 
@@ -118,7 +119,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Which way Move between pockets goes: into Cash, or back to Savings. */
     var intoCash by mutableStateOf(true)
 
-    /** Cash just made, to hand over. */
+    /** The sent payment whose code is on screen, to hand over. */
     var made by mutableStateOf<String?>(null)
         private set
 
@@ -654,10 +655,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun sendCash(activity: FragmentActivity) = act {
         if (!settledOrLeave()) return@act
         val grains = unit.parse(amount) ?: error("Type an amount.")
-        if (askOwner(activity, "Make cash to send")) {
+        if (askOwner(activity, "Create a cash code")) {
             val token = cash.send(grains, note.ifBlank { null })
             goTo(Screen.CASH_SENT)
-            made = token
+            made = cash.view.value.unclaimed.find { it.token == token }?.id
+            amount = ""
+            note = ""
+        }
+    }
+
+    /** Show the code of cash that nobody has claimed yet. Whoever sees it can claim it, so this asks first. */
+    fun showCashCode(activity: FragmentActivity, id: String) = act {
+        if (askOwner(activity, "Show the cash code")) {
+            goTo(Screen.CASH_SENT)
+            made = id
         }
     }
 
@@ -806,6 +817,7 @@ class MainActivity : FragmentActivity() {
                         if (Build.VERSION.SDK_INT >= 33 && repo.notifies) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
                         repo.startSync()
                         launch { followMoves(model.cash) }
+                        launch { followClaims(model.cash, snapshotFlow { model.screen == Screen.CASH_SENT }) }
                         followLive(repo)
                     }
                 }

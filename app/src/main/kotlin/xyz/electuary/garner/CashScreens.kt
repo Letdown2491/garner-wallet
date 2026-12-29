@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -26,7 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -156,7 +158,7 @@ private fun status(p: CashPayment): String? = when (p.state) {
     CashPayment.State.REFUNDED -> "Didn’t go through. It’s still in Cash"
     CashPayment.State.FAILED -> "Didn’t go through"
     CashPayment.State.WAITING -> if (p.required > 0) "${p.confirmations} of ${p.required} confirmations" else "On its way"
-    CashPayment.State.DONE -> null
+    CashPayment.State.DONE -> if (p.kind == CashPayment.Kind.SENT) "Claimed" else null
 }
 
 /** One cash payment in a list. A move that's ready is claimed by tapping it. */
@@ -173,7 +175,10 @@ internal fun CashEntry(model: AppModel, activity: FragmentActivity, p: CashPayme
             Text(describe(p))
             val context = LocalContext.current
             val time = DateUtils.getRelativeTimeSpanString(context, p.at).toString()
-            Text(status(p) ?: p.note?.let { "“$it”" } ?: time, style = Type.small, color = if (waiting) Palette.gold else Palette.muted, maxLines = 1)
+            val note = p.note?.let { "“$it”" }
+            // A note tells sent codes apart, so it stays beside what's become of them.
+            val second = if (p.kind == CashPayment.Kind.SENT && note != null) listOfNotNull(status(p), note).joinToString(". ") else status(p) ?: note ?: time
+            Text(second, style = Type.small, color = if (waiting) Palette.gold else Palette.muted, maxLines = 1)
         }
         // Moving between pockets doesn't change the total, so it gets no sign.
         val sign = when {
@@ -219,7 +224,10 @@ internal fun CashDetails(model: AppModel, activity: FragmentActivity, back: () -
                 HorizontalDivider(color = Palette.rule)
                 CashEntry(model, activity, p)
                 if (p.state == CashPayment.State.UNCLAIMED) {
-                    Action("Reclaim", Modifier.padding(bottom = 12.dp), Look.QUIET, !model.busy) { model.reclaim(activity, p.id) }
+                    Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Action("Show code", Modifier.weight(1f), Look.QUIET, !model.busy) { model.showCashCode(activity, p.id) }
+                        Action("Reclaim", Modifier.weight(1f), Look.QUIET, !model.busy) { model.reclaim(activity, p.id) }
+                    }
                 }
             }
             if (pocket.payments.isEmpty()) {
@@ -350,7 +358,7 @@ internal fun SendCash(model: AppModel, activity: FragmentActivity, back: () -> U
     val ok = typed != null && typed > 0uL && typed <= pocket.grains
     Page("Send", back, {
         Message(model.message)
-        Action(if (model.busy) "Making it" else "Make the cash", enabled = ok && !model.busy) { model.sendCash(activity) }
+        Action(if (model.busy) "Creating code" else "Create cash code", enabled = ok && !model.busy) { model.sendCash(activity) }
     }) {
         PayFrom(model, cash = true)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -365,12 +373,15 @@ internal fun SendCash(model: AppModel, activity: FragmentActivity, back: () -> U
     }
 }
 
+/** The code of cash that was sent, and then a tick once someone has claimed it. */
 @Composable
 internal fun CashSent(model: AppModel, back: () -> Unit) {
-    val token = model.made ?: return
+    val pocket by model.cash.view.collectAsStateWithLifecycle()
+    val sent = pocket.payments.find { it.id == model.made } ?: return
+    val token = sent.token
     val context = LocalContext.current
-    Page("Cash to hand over", back, {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Page("Cash code", back, {
+        if (token != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Action("Share", Modifier.weight(1f), Look.LINE) {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, token)
                 context.startActivity(Intent.createChooser(send, null))
@@ -378,11 +389,24 @@ internal fun CashSent(model: AppModel, back: () -> Unit) {
             // Whoever has the code can claim it.
             CopySecret("Scruple cash", token, Modifier.weight(1f))
         }
-        Action("Done", look = Look.QUIET) { model.show(Screen.HOME) }
+        Action("Done", look = if (token != null) Look.QUIET else Look.MAIN, onClick = back)
     }) {
-        QrCode(token, "The cash as a QR code")
-        SelectionContainer { Text(token.take(28) + "…", style = Type.data, color = Palette.soft) }
-        Text("Whoever has this can claim it. If nobody does, reclaim it from Cash.", style = Type.small, color = Palette.muted)
+        BigAmount(sent.grains, model.unit, model.hidden)
+        sent.note?.let { Text("“$it”", color = Palette.soft) }
+        if (token != null) {
+            QrCode(token, "The cash as a QR code")
+            Text("Waiting for someone to claim it", color = Palette.gold)
+            Text("Whoever has this code can claim the cash. If nobody does, reclaim it from Cash.", style = Type.small, color = Palette.muted)
+        } else {
+            Row(
+                Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.check), null, Modifier.size(28.dp), tint = Palette.good)
+                Text("Claimed", color = Palette.good)
+            }
+        }
     }
 }
 
@@ -391,16 +415,10 @@ internal fun Claim(model: AppModel, activity: FragmentActivity, back: () -> Unit
     val code = model.claiming ?: return
     val pocket by model.cash.view.collectAsStateWithLifecycle()
     val unit = model.unit
-    val known = pocket.mint?.id == code.mintId
     val first = pocket.mint == null
-    val problem = when {
-        code.locked -> "This cash is locked to someone’s key. Garner can’t claim that yet."
-        !known && !first -> "This cash is from a mint Garner doesn’t use, so it can’t claim it yet."
-        first && model.cash.suggestedMint?.let { host(it) != host(code.mintUrl) } == true ->
-            "This cash is from ${host(code.mintUrl)}. Garner keeps cash at ${host(model.cash.suggestedMint!!)}, so it can’t claim this yet."
-        !isSafeMint(code.mintUrl) -> "This cash is from a mint without an https address, so Garner won’t use it."
-        else -> null
-    }
+    val problem = whyNotClaim(code, pocket.mint)
+    // Where the cash will be kept. A code can name any of the mint's guardians, which would look like another mint.
+    val keeper = if (problem == null) pocket.mint?.url ?: model.cash.suggestedMint ?: code.mintUrl else code.mintUrl
     Page("Cash for you", back, {
         Message(problem ?: model.message)
         if (problem == null) {
@@ -411,7 +429,7 @@ internal fun Claim(model: AppModel, activity: FragmentActivity, back: () -> Unit
         BigAmount(code.grains, unit)
         code.note?.let { Text("“$it”", color = Palette.soft) }
         Column {
-            Line("From the mint", host(code.mintUrl))
+            Line("From the mint", host(keeper))
         }
         // Said once, before the first cash. After that it lives with the mint's details.
         if (first && problem == null) Text("Claiming starts your Cash pocket at this mint. Nobody has audited it, so keep amounts small.", color = Palette.gold)
